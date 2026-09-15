@@ -1,0 +1,308 @@
+"use client";
+import clsx from "clsx";
+import { Banknote, Bitcoin, CreditCard, History, Landmark, Save, Smartphone, TrendingUp, Wallet } from "lucide-react";
+import Link from "next/link";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useSettings } from "@/components/SettingsProvider";
+import { Button, Card, ErrorNote, Field, Input, PageHeader, Spinner } from "@/components/ui";
+import { formatMoney, ledgerTotals, telecomToUsd } from "@/lib/finance";
+import { unwrap, useMutation, useSupabaseQuery } from "@/lib/hooks";
+import { ASSET_CHANNELS, CHANNEL_GROUPS, channelUsdValue, computeJarde } from "@/lib/jarde";
+import { getSupabase } from "@/lib/supabase/client";
+import type { DebtTransaction, JardeSnapshot, TelecomCredit } from "@/lib/types";
+
+const GROUP_ICON: Record<string, ReactNode> = {
+  "Physical Cash": <Banknote className="size-4" />,
+  "OMT Wallet": <Landmark className="size-4" />,
+  "Top-Up App": <Wallet className="size-4" />,
+  "Katsh Wallet": <Wallet className="size-4" />,
+  "Wee Card": <CreditCard className="size-4" />,
+  "iPocket Wallet": <Wallet className="size-4" />,
+  "Telecom Credits": <Smartphone className="size-4" />,
+  "Crypto Exchanges": <Bitcoin className="size-4" />,
+};
+
+/** Keep raw strings while typing ("1,500,000", "12.") and parse for math. */
+const toNumber = (s: string | undefined) => {
+  const n = Number((s ?? "").replace(/,/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+export function JardeView() {
+  const { settings, updateSettings } = useSettings();
+
+  const txQ = useSupabaseQuery<Pick<DebtTransaction, "id" | "direction" | "amount" | "currency" | "status" | "occurred_at">[]>((sb) =>
+    sb.from("debt_transactions").select("id,direction,amount,currency,status,occurred_at").eq("status", "pending"),
+  );
+  const creditsQ = useSupabaseQuery<Pick<TelecomCredit, "credit_amount">[]>((sb) => sb.from("telecom_credits").select("credit_amount"));
+  const snapsQ = useSupabaseQuery<JardeSnapshot[]>((sb) =>
+    sb.from("jarde_snapshots").select("*").order("taken_at", { ascending: false }).limit(12),
+  );
+
+  const [raw, setRaw] = useState<Record<string, string>>({});
+  const [rateRaw, setRateRaw] = useState("");
+  const [note, setNote] = useState("");
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+
+  // Prefill inputs from the latest snapshot once
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    if (hydrated || snapsQ.loading) return;
+    const last = snapsQ.data?.[0];
+    if (last) setRaw(Object.fromEntries(Object.entries(last.balances).map(([k, v]) => [k, v ? String(v) : ""])));
+    setHydrated(true);
+  }, [hydrated, snapsQ.loading, snapsQ.data]);
+
+  useEffect(() => setRateRaw(String(settings.lbp_per_usd)), [settings.lbp_per_usd]);
+
+  const lbpPerUsd = toNumber(rateRaw) || settings.lbp_per_usd;
+  const telecomRate = settings.telecom_rate;
+
+  const debtTotals = useMemo(
+    () => ledgerTotals((txQ.data ?? []).map((t) => ({ ...t, amount: Number(t.amount) }))),
+    [txQ.data],
+  );
+  const telecomHeld = useMemo(
+    () => (creditsQ.data ?? []).reduce((s, c) => s + Math.round(Number(c.credit_amount) * 100), 0) / 100,
+    [creditsQ.data],
+  );
+
+  const balances = useMemo(() => Object.fromEntries(ASSET_CHANNELS.map((c) => [c.key, toNumber(raw[c.key])])), [raw]);
+
+  const result = useMemo(
+    () =>
+      computeJarde({
+        balances,
+        lbpPerUsd,
+        telecomRate,
+        receivables: debtTotals.receivable,
+        payables: debtTotals.payable,
+        telecomCreditsHeld: telecomHeld,
+      }),
+    [balances, lbpPerUsd, telecomRate, debtTotals, telecomHeld],
+  );
+
+  const save = useMutation(async () => {
+    if (lbpPerUsd !== settings.lbp_per_usd) {
+      const err = await updateSettings({ lbp_per_usd: lbpPerUsd });
+      if (err) throw new Error(err);
+    }
+    unwrap(
+      await getSupabase()
+        .from("jarde_snapshots")
+        .insert({
+          lbp_per_usd: lbpPerUsd,
+          telecom_rate: telecomRate,
+          balances: Object.fromEntries(Object.entries(balances).filter(([, v]) => v > 0)),
+          liquid_total_usd: result.liquidTotalUsd,
+          net_worth_usd: result.netWorthUsd,
+          note: note.trim() || null,
+        }),
+    );
+    setNote("");
+    setSavedAt(new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
+    await snapsQ.reload();
+  });
+
+  if (!hydrated) return <Spinner />;
+
+  const prev = snapsQ.data?.[0];
+  const delta = prev ? result.netWorthUsd - Number(prev.net_worth_usd) : null;
+  const maxGroup = Math.max(1, ...Object.values(result.byGroupUsd));
+
+  return (
+    <>
+      <PageHeader
+        title="Jarde"
+        subtitle="Count everything you hold — cash, wallets, credits, crypto — and see your real position in USD."
+        actions={
+          <Button onClick={() => save.run()} loading={save.pending}>
+            <Save className="size-4" /> Save snapshot
+          </Button>
+        }
+      />
+      <ErrorNote error={save.error || txQ.error || creditsQ.error || snapsQ.error} />
+
+      <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
+        {/* ---------------- Inputs ---------------- */}
+        <div className="space-y-4">
+          <Card className="flex flex-wrap items-end gap-4 p-4">
+            <Field label="Market rate (LBP per $1)" className="w-48">
+              <Input inputMode="numeric" value={rateRaw} onChange={(e) => setRateRaw(e.target.value)} className="font-semibold tabular-nums" />
+            </Field>
+            <div className="text-xs text-muted">
+              <p>
+                Telecom rule: <span className="font-medium text-ink">$100 credit = {formatMoney(telecomToUsd(100, telecomRate), "USD")}</span>
+              </p>
+              <p>
+                Change in <Link href="/settings" className="text-brand-600 underline">Settings</Link>. Rate is saved with each snapshot.
+              </p>
+            </div>
+          </Card>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {CHANNEL_GROUPS.map((group) => {
+              const channels = ASSET_CHANNELS.filter((c) => c.group === group);
+              return (
+                <Card key={group} className="p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                      <span className="grid size-7 place-items-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300">
+                        {GROUP_ICON[group]}
+                      </span>
+                      {group}
+                    </h3>
+                    <span className="text-sm font-semibold tabular-nums text-ink">{formatMoney(result.byGroupUsd[group] ?? 0, "USD")}</span>
+                  </div>
+                  <div className={clsx("grid gap-3", channels.length > 1 && "sm:grid-cols-2")}>
+                    {channels.map((c) => {
+                      const nominal = balances[c.key];
+                      const usd = channelUsdValue(c, nominal, lbpPerUsd, telecomRate);
+                      const showConv = nominal > 0 && (c.currency === "LBP" || c.valuation === "telecom");
+                      return (
+                        <Field key={c.key} label={c.label} hint={showConv ? `= ${formatMoney(usd, "USD")}` : undefined}>
+                          <div className="relative">
+                            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted">
+                              {c.currency === "USD" ? "$" : "LBP"}
+                            </span>
+                            <Input
+                              inputMode="decimal"
+                              placeholder="0"
+                              value={raw[c.key] ?? ""}
+                              onChange={(e) => setRaw((r) => ({ ...r, [c.key]: e.target.value }))}
+                              onBlur={() =>
+                                setRaw((r) => ({ ...r, [c.key]: nominal ? nominal.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "" }))
+                              }
+                              className={clsx("text-right tabular-nums", c.currency === "USD" ? "pl-7" : "pl-11")}
+                            />
+                          </div>
+                        </Field>
+                      );
+                    })}
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+
+          {/* Auto-linked data */}
+          <Card className="p-4">
+            <h3 className="mb-3 text-sm font-semibold text-ink">Pulled automatically</h3>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <AutoTile href="/debts" label="Owed to me (Debts)" usd={result.receivablesUsd}
+                detail={`${formatMoney(debtTotals.receivable.USD, "USD")} + ${formatMoney(debtTotals.receivable.LBP, "LBP")}`} tone="pos" />
+              <AutoTile href="/credits" label="Telecom credit held by others" usd={result.telecomHeldUsd}
+                detail={`${formatMoney(telecomHeld, "USD")} credit × ${telecomRate}`} tone="pos" />
+              <AutoTile href="/debts" label="I owe (Debts)" usd={-result.payablesUsd}
+                detail={`${formatMoney(debtTotals.payable.USD, "USD")} + ${formatMoney(debtTotals.payable.LBP, "LBP")}`} tone="neg" />
+            </div>
+          </Card>
+        </div>
+
+        {/* ---------------- Summary ---------------- */}
+        <div className="space-y-4 xl:sticky xl:top-6">
+          <Card className="overflow-hidden">
+            <div className="bg-gradient-to-br from-brand-600 to-brand-700 p-5 text-white">
+              <p className="text-xs font-medium uppercase tracking-wide text-white/75">Net worth</p>
+              <p className="mt-1 text-4xl font-semibold tabular-nums">{formatMoney(result.netWorthUsd, "USD")}</p>
+              {delta !== null ? (
+                <p className="mt-1 flex items-center gap-1 text-xs text-white/80">
+                  <TrendingUp className={clsx("size-3.5", delta < 0 && "rotate-180")} />
+                  {formatMoney(delta, "USD", { signed: true })} since last snapshot
+                </p>
+              ) : null}
+            </div>
+            <dl className="divide-y divide-line text-sm">
+              <Row label="Liquid & digital assets" value={formatMoney(result.liquidTotalUsd, "USD")} strong />
+              <Row label="+ Receivables" value={formatMoney(result.receivablesUsd, "USD")} className="text-emerald-600" />
+              <Row label="+ Telecom credit held" value={formatMoney(result.telecomHeldUsd, "USD")} className="text-emerald-600" />
+              <Row label="− Payables" value={formatMoney(-result.payablesUsd, "USD")} className="text-rose-600" />
+              <Row label="= Net worth" value={formatMoney(result.netWorthUsd, "USD")} strong />
+            </dl>
+            <div className="border-t border-line bg-subtle/50 px-4 py-3 text-xs text-muted">
+              Cash-type balances before conversion:{" "}
+              <span className="font-medium text-ink tabular-nums">
+                {formatMoney(result.nativeTotals.USD, "USD")} + {formatMoney(result.nativeTotals.LBP, "LBP")}
+              </span>
+            </div>
+          </Card>
+
+          <Card className="p-4">
+            <h3 className="mb-3 text-sm font-semibold text-ink">Where the money is</h3>
+            <ul className="space-y-2.5">
+              {Object.entries(result.byGroupUsd)
+                .filter(([, v]) => v > 0)
+                .sort(([, a], [, b]) => b - a)
+                .map(([g, v]) => (
+                  <li key={g}>
+                    <div className="mb-1 flex justify-between text-xs">
+                      <span className="text-muted">{g}</span>
+                      <span className="font-medium tabular-nums text-ink">
+                        {formatMoney(v, "USD")} · {Math.round((v / (result.liquidTotalUsd || 1)) * 100)}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-subtle">
+                      <div className="h-full rounded-full bg-brand-500" style={{ width: `${(v / maxGroup) * 100}%` }} />
+                    </div>
+                  </li>
+                ))}
+              {result.liquidTotalUsd === 0 ? <li className="text-xs text-muted">Enter balances to see the breakdown.</li> : null}
+            </ul>
+          </Card>
+
+          <Card className="p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <History className="size-4" /> Snapshots
+              </h3>
+              {savedAt ? <span className="text-xs text-emerald-600">Saved {savedAt}</span> : null}
+            </div>
+            <Input placeholder="Note for next snapshot (optional)" value={note} onChange={(e) => setNote(e.target.value)} className="mb-3" />
+            <ul className="divide-y divide-line text-sm">
+              {(snapsQ.data ?? []).map((s, i, arr) => {
+                const next = arr[i + 1];
+                const d = next ? Number(s.net_worth_usd) - Number(next.net_worth_usd) : 0;
+                return (
+                  <li key={s.id} className="flex items-center justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <p className="text-ink">{new Date(s.taken_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
+                      <p className="truncate text-xs text-muted">{s.note || `@ ${Number(s.lbp_per_usd).toLocaleString()} LBP/$`}</p>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <p className="font-medium text-ink">{formatMoney(Number(s.net_worth_usd), "USD")}</p>
+                      {next ? (
+                        <p className={clsx("text-xs", d >= 0 ? "text-emerald-600" : "text-rose-600")}>{formatMoney(d, "USD", { signed: true })}</p>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+              {!snapsQ.data?.length ? <li className="py-2 text-xs text-muted">No snapshots yet — save one to track progress.</li> : null}
+            </ul>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Row({ label, value, strong, className }: { label: string; value: string; strong?: boolean; className?: string }) {
+  return (
+    <div className="flex items-center justify-between px-4 py-2.5">
+      <dt className={clsx(strong ? "font-medium text-ink" : "text-muted")}>{label}</dt>
+      <dd className={clsx("tabular-nums", strong && "font-semibold text-ink", className)}>{value}</dd>
+    </div>
+  );
+}
+
+function AutoTile({ href, label, usd, detail, tone }: { href: string; label: string; usd: number; detail: string; tone: "pos" | "neg" }) {
+  return (
+    <Link href={href} className="rounded-xl border border-line p-3 transition hover:border-brand-500">
+      <p className="text-xs text-muted">{label}</p>
+      <p className={clsx("mt-1 text-lg font-semibold tabular-nums", tone === "pos" ? "text-emerald-600" : "text-rose-600")}>
+        {formatMoney(usd, "USD", { signed: true })}
+      </p>
+      <p className="truncate text-[11px] text-muted tabular-nums">{detail}</p>
+    </Link>
+  );
+}
