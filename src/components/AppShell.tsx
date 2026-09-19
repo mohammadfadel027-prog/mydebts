@@ -1,6 +1,6 @@
 "use client";
 import clsx from "clsx";
-import { FolderLock, HandCoins, ListTodo, LogOut, Receipt, Settings, Smartphone, Wallet } from "lucide-react";
+import { FolderLock, HandCoins, ListTodo, LogOut, Receipt, Settings, Smartphone, Users, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -16,6 +16,8 @@ const NAV = [
   { href: "/vault", label: "Vault", icon: FolderLock },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
+
+const ADMIN_NAV = { href: "/admin", label: "Users", icon: Users };
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -42,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav className="flex-1 space-y-0.5 px-3 py-2">
-          {NAV.map(({ href, label, icon: Icon }) => {
+          {(settings.is_admin ? [...NAV, ADMIN_NAV] : NAV).map(({ href, label, icon: Icon }) => {
             const active = pathname.startsWith(href);
             return (
               <Link
@@ -84,6 +86,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="text-xs tabular-nums text-muted">{settings.lbp_per_usd.toLocaleString("en-US")} LBP/$</span>
         </div>
         <div className="flex items-center gap-1">
+          {settings.is_admin ? (
+            <Link href="/admin" className="rounded-md p-2 text-muted hover:bg-subtle" aria-label="Users">
+              <Users className="size-4" />
+            </Link>
+          ) : null}
           <Link href="/settings" className="rounded-md p-2 text-muted hover:bg-subtle" aria-label="Settings">
             <Settings className="size-4" />
           </Link>

@@ -19,6 +19,7 @@ export function SettingsProvider({ userId, email, children }: { userId: string; 
     lbp_per_usd: DEFAULT_LBP_PER_USD,
     telecom_rate: DEFAULT_TELECOM_RATE,
     display_name: null,
+    is_admin: false,
   });
 
   useEffect(() => {
@@ -29,7 +30,12 @@ export function SettingsProvider({ userId, email, children }: { userId: string; 
       .maybeSingle()
       .then(async ({ data }) => {
         if (data) {
-          setSettings({ ...data, lbp_per_usd: Number(data.lbp_per_usd), telecom_rate: Number(data.telecom_rate) });
+          setSettings({
+            ...data,
+            lbp_per_usd: Number(data.lbp_per_usd),
+            telecom_rate: Number(data.telecom_rate),
+            is_admin: Boolean(data.is_admin),
+          });
         } else {
           // user created before the signup trigger existed
           await sb.from("user_settings").insert({ user_id: userId });

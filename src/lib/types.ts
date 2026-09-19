@@ -10,6 +10,7 @@ export interface UserSettings {
   lbp_per_usd: number;
   telecom_rate: number;
   display_name: string | null;
+  is_admin?: boolean;
 }
 
 export interface Contact {

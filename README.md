@@ -97,6 +97,22 @@ dollars at today's rate. "≈ USD" figures are shown only as a guide.
 - **Expense categories:** seeded on signup by the `handle_new_user` trigger; add more in the
   `expense_categories` table.
 
+## Admin panel (`/admin`)
+
+Visible only to users whose `user_settings.is_admin` is true. It lists every account and can
+create users, set a password (shown once so you can pass it on), suspend/re-activate access and
+grant admin rights. It needs `SUPABASE_SERVICE_ROLE_KEY` in the server environment.
+
+Passwords are stored by Supabase as bcrypt hashes and cannot be read back by anyone — the panel
+deliberately never stores a readable copy. "Knowing" a password means setting it yourself.
+
+Grant yourself admin once:
+
+```sql
+update public.user_settings set is_admin = true
+where user_id = (select id from auth.users where email = 'you@example.com');
+```
+
 ## Known limitations
 
 - jsPDF's built-in Helvetica can't draw Arabic script. If contact names or descriptions are in Arabic,

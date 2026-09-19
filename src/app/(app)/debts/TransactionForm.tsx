@@ -5,6 +5,9 @@ import { formatMoney, parseAmountInput, roundMoney } from "@/lib/finance";
 import { localDateIso, localTimeHm, useMutation, unwrap } from "@/lib/hooks";
 import { getSupabase } from "@/lib/supabase/client";
 import type { Contact, Currency, DebtDirection, DebtStatus, DebtTransaction } from "@/lib/types";
+import { normalizeLebanesePhone } from "@/lib/whatsapp";
+
+const NEW_CONTACT = "__new__";
 
 export function TransactionForm({
   open,
@@ -13,6 +16,7 @@ export function TransactionForm({
   contactId,
   editing,
   onSaved,
+  onContactCreated,
 }: {
   open: boolean;
   onClose: () => void;
@@ -20,6 +24,8 @@ export function TransactionForm({
   contactId: string | null;
   editing?: DebtTransaction | null;
   onSaved: () => void;
+  /** Called with the new contact id when one was created inline. */
+  onContactCreated?: (id: string) => void;
 }) {
   const [cid, setCid] = useState("");
   const [direction, setDirection] = useState<DebtDirection>("receivable");
@@ -29,11 +35,13 @@ export function TransactionForm({
   const [time, setTime] = useState("");
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<DebtStatus>("pending");
+  const [newName, setNewName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
 
   useEffect(() => {
     if (!open) return;
     const when = editing ? new Date(editing.occurred_at) : new Date();
-    setCid(editing?.contact_id ?? contactId ?? contacts[0]?.id ?? "");
+    setCid(editing?.contact_id ?? contactId ?? (contacts.length ? "" : NEW_CONTACT));
     setDirection(editing?.direction ?? "receivable");
     setAmountRaw(editing ? String(editing.amount) : "");
     setCurrency(editing?.currency ?? "USD");
@@ -41,6 +49,8 @@ export function TransactionForm({
     setTime(localTimeHm(when));
     setDescription(editing?.description ?? "");
     setStatus(editing?.status ?? "pending");
+    setNewName("");
+    setNewPhone("");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog opens
   }, [open, editing, contactId]);
 
@@ -48,13 +58,35 @@ export function TransactionForm({
   const amount = parsed === null ? null : roundMoney(parsed, currency);
 
   const save = useMutation(async () => {
-    if (!cid) throw new Error("Pick a contact first.");
+    if (!cid) throw new Error("Pick a person, or choose “+ New person”.");
     if (amount === null || amount <= 0) throw new Error("Enter a valid amount (e.g. 50, 1.5m, 750k).");
     const occurredAt = new Date(`${date}T${time || "00:00"}`);
     if (Number.isNaN(occurredAt.getTime())) throw new Error("Invalid date/time.");
 
+    const sb = getSupabase();
+    let targetId = cid;
+
+    // "+ New person": create the contact on the fly, no separate step needed
+    if (cid === NEW_CONTACT) {
+      const name = newName.trim();
+      if (!name) throw new Error("Type the new person's name.");
+      const existing = contacts.find((c) => c.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        targetId = existing.id;
+      } else {
+        const res = await sb
+          .from("contacts")
+          .insert({ name, phone: newPhone.trim() || null })
+          .select("id")
+          .single();
+        if (res.error?.code === "23505") throw new Error(`A contact named "${name}" already exists.`);
+        targetId = (unwrap(res) as { id: string }).id;
+      }
+      onContactCreated?.(targetId);
+    }
+
     const payload = {
-      contact_id: cid,
+      contact_id: targetId,
       direction,
       amount,
       currency,
@@ -63,7 +95,6 @@ export function TransactionForm({
       status,
       paid_at: status === "paid" ? (editing?.paid_at ?? new Date().toISOString()) : null,
     };
-    const sb = getSupabase();
     unwrap(editing ? await sb.from("debt_transactions").update(payload).eq("id", editing.id) : await sb.from("debt_transactions").insert(payload));
     onSaved();
     onClose();
@@ -93,6 +124,7 @@ export function TransactionForm({
             <option value="" disabled>
               Select contact…
             </option>
+            <option value={NEW_CONTACT}>+ New person…</option>
             {contacts.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -101,13 +133,33 @@ export function TransactionForm({
           </Select>
         </Field>
 
+        {cid === NEW_CONTACT ? (
+          <div className="grid gap-3 rounded-xl border border-dashed border-brand-500/60 bg-brand-50/40 p-3 sm:grid-cols-2 dark:bg-brand-950/20">
+            <Field label="New person's name">
+              <Input
+                autoFocus={cid === NEW_CONTACT}
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Rami Haddad"
+              />
+            </Field>
+            <Field
+              label="WhatsApp number (optional)"
+              hint={newPhone && !normalizeLebanesePhone(newPhone) ? <span className="text-amber-600">Not a valid Lebanese number</span> : undefined}
+            >
+              <Input type="tel" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="70 123 456" />
+            </Field>
+          </div>
+        ) : null}
+
         <div className="grid grid-cols-[1fr_auto] items-end gap-3">
           <Field
             label="Amount"
             hint={amount !== null ? formatMoney(amount, currency) : currency === "LBP" ? "Shortcuts: 500k, 1.5m" : "e.g. 25 or 12.50"}
           >
             <Input
-              autoFocus
+              autoFocus={cid !== NEW_CONTACT}
               required
               inputMode="decimal"
               value={amountRaw}

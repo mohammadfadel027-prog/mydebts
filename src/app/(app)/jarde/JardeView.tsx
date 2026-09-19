@@ -1,13 +1,39 @@
 "use client";
 import clsx from "clsx";
-import { Banknote, Bitcoin, CreditCard, History, Landmark, Save, Smartphone, TrendingUp, Wallet } from "lucide-react";
+import {
+  Banknote,
+  Bitcoin,
+  Calculator as CalculatorIcon,
+  CreditCard,
+  History,
+  Landmark,
+  Plus,
+  Save,
+  Smartphone,
+  Store,
+  Trash2,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useSettings } from "@/components/SettingsProvider";
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Spinner } from "@/components/ui";
+import { evaluateExpression } from "@/lib/calc";
 import { formatMoney, ledgerTotals, telecomToUsd } from "@/lib/finance";
 import { unwrap, useMutation, useSupabaseQuery } from "@/lib/hooks";
-import { ASSET_CHANNELS, CHANNEL_GROUPS, channelUsdValue, computeJarde } from "@/lib/jarde";
+import {
+  ASSET_CHANNELS,
+  CHANNEL_GROUPS,
+  CUSTOM_GROUPS,
+  type CustomGroup,
+  type CustomRow,
+  channelUsdValue,
+  computeJarde,
+  customRowUsd,
+  emptyCustomRow,
+  parseCustomRows,
+} from "@/lib/jarde";
 import { getSupabase } from "@/lib/supabase/client";
 import type { DebtTransaction, JardeSnapshot, TelecomCredit } from "@/lib/types";
 
@@ -40,6 +66,7 @@ export function JardeView() {
   );
 
   const [raw, setRaw] = useState<Record<string, string>>({});
+  const [customRows, setCustomRows] = useState<CustomRow[]>([]);
   const [rateRaw, setRateRaw] = useState("");
   const [note, setNote] = useState("");
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -49,7 +76,10 @@ export function JardeView() {
   useEffect(() => {
     if (hydrated || snapsQ.loading) return;
     const last = snapsQ.data?.[0];
-    if (last) setRaw(Object.fromEntries(Object.entries(last.balances).map(([k, v]) => [k, v ? String(v) : ""])));
+    if (last) {
+      setRaw(Object.fromEntries(Object.entries(last.balances).map(([k, v]) => [k, v ? String(v) : ""])));
+      setCustomRows(parseCustomRows((last as { custom_rows?: unknown }).custom_rows));
+    }
     setHydrated(true);
   }, [hydrated, snapsQ.loading, snapsQ.data]);
 
@@ -78,8 +108,9 @@ export function JardeView() {
         receivables: debtTotals.receivable,
         payables: debtTotals.payable,
         telecomCreditsHeld: telecomHeld,
+        customRows,
       }),
-    [balances, lbpPerUsd, telecomRate, debtTotals, telecomHeld],
+    [balances, lbpPerUsd, telecomRate, debtTotals, telecomHeld, customRows],
   );
 
   const save = useMutation(async () => {
@@ -94,6 +125,7 @@ export function JardeView() {
           lbp_per_usd: lbpPerUsd,
           telecom_rate: telecomRate,
           balances: Object.fromEntries(Object.entries(balances).filter(([, v]) => v > 0)),
+          custom_rows: customRows.filter((r) => r.label.trim() || r.usd || r.lbp),
           liquid_total_usd: result.liquidTotalUsd,
           net_worth_usd: result.netWorthUsd,
           note: note.trim() || null,
@@ -101,6 +133,12 @@ export function JardeView() {
     );
     setNote("");
     setSavedAt(new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
+    await snapsQ.reload();
+  });
+
+  const removeSnapshot = useMutation(async (id: string) => {
+    if (!confirm("Delete this snapshot? The numbers in the form stay as they are.")) return;
+    unwrap(await getSupabase().from("jarde_snapshots").delete().eq("id", id));
     await snapsQ.reload();
   });
 
@@ -121,7 +159,7 @@ export function JardeView() {
           </Button>
         }
       />
-      <ErrorNote error={save.error || txQ.error || creditsQ.error || snapsQ.error} />
+      <ErrorNote error={save.error || txQ.error || creditsQ.error || snapsQ.error || removeSnapshot.error} />
 
       <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
         {/* ---------------- Inputs ---------------- */}
@@ -183,6 +221,24 @@ export function JardeView() {
                 </Card>
               );
             })}
+          </div>
+
+          {/* Free-form tables: Others & Mahal Balance */}
+          <div className="grid gap-4 md:grid-cols-2">
+            {CUSTOM_GROUPS.map((g) => (
+              <CustomTable
+                key={g.key}
+                group={g.key}
+                title={g.label}
+                hint={g.hint}
+                rows={customRows.filter((r) => r.group === g.key)}
+                totalUsd={result.customTotalsUsd[g.key]}
+                lbpPerUsd={lbpPerUsd}
+                onAdd={() => setCustomRows((rs) => [...rs, emptyCustomRow(g.key)])}
+                onChange={(id, patch) => setCustomRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)))}
+                onRemove={(id) => setCustomRows((rs) => rs.filter((r) => r.id !== id))}
+              />
+            ))}
           </div>
 
           {/* Auto-linked data */}
@@ -250,6 +306,8 @@ export function JardeView() {
             </ul>
           </Card>
 
+          <MiniCalculator />
+
           <Card className="p-4">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -268,11 +326,21 @@ export function JardeView() {
                       <p className="text-ink">{new Date(s.taken_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</p>
                       <p className="truncate text-xs text-muted">{s.note || `@ ${Number(s.lbp_per_usd).toLocaleString()} LBP/$`}</p>
                     </div>
-                    <div className="text-right tabular-nums">
-                      <p className="font-medium text-ink">{formatMoney(Number(s.net_worth_usd), "USD")}</p>
-                      {next ? (
-                        <p className={clsx("text-xs", d >= 0 ? "text-emerald-600" : "text-rose-600")}>{formatMoney(d, "USD", { signed: true })}</p>
-                      ) : null}
+                    <div className="flex items-center gap-1">
+                      <div className="text-right tabular-nums">
+                        <p className="font-medium text-ink">{formatMoney(Number(s.net_worth_usd), "USD")}</p>
+                        {next ? (
+                          <p className={clsx("text-xs", d >= 0 ? "text-emerald-600" : "text-rose-600")}>{formatMoney(d, "USD", { signed: true })}</p>
+                        ) : null}
+                      </div>
+                      <button
+                        onClick={() => removeSnapshot.run(s.id)}
+                        className="rounded-md p-1.5 text-muted hover:bg-rose-50 hover:text-rose-600"
+                        aria-label="Delete snapshot"
+                        title="Delete snapshot"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
                     </div>
                   </li>
                 );
@@ -304,5 +372,180 @@ function AutoTile({ href, label, usd, detail, tone }: { href: string; label: str
       </p>
       <p className="truncate text-[11px] text-muted tabular-nums">{detail}</p>
     </Link>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Free-form table: name a line, give it USD and/or LBP, delete when done with it
+// ---------------------------------------------------------------------------
+function CustomTable({
+  group,
+  title,
+  hint,
+  rows,
+  totalUsd,
+  lbpPerUsd,
+  onAdd,
+  onChange,
+  onRemove,
+}: {
+  group: CustomGroup;
+  title: string;
+  hint: string;
+  rows: CustomRow[];
+  totalUsd: number;
+  lbpPerUsd: number;
+  onAdd: () => void;
+  onChange: (id: string, patch: Partial<CustomRow>) => void;
+  onRemove: (id: string) => void;
+}) {
+  return (
+    <Card className="p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <span className="grid size-7 place-items-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300">
+            {group === "mahal" ? <Store className="size-4" /> : <Wallet className="size-4" />}
+          </span>
+          {title}
+        </h3>
+        <span className="text-sm font-semibold tabular-nums text-ink">{formatMoney(totalUsd, "USD")}</span>
+      </div>
+
+      {rows.length ? (
+        <>
+          <div className="mb-1 grid grid-cols-[1fr_90px_110px_28px] gap-2 px-1 text-[10px] font-medium uppercase tracking-wide text-muted">
+            <span>Name</span>
+            <span className="text-right">USD</span>
+            <span className="text-right">LBP</span>
+            <span />
+          </div>
+          <ul className="space-y-2">
+            {rows.map((r) => (
+              <li key={r.id} className="grid grid-cols-[1fr_90px_110px_28px] items-center gap-2">
+                <Input
+                  value={r.label}
+                  onChange={(e) => onChange(r.id, { label: e.target.value })}
+                  placeholder="What is it?"
+                  className="h-9"
+                />
+                <Input
+                  inputMode="decimal"
+                  value={r.usd || ""}
+                  onChange={(e) => onChange(r.id, { usd: Number(e.target.value.replace(/,/g, "")) || 0 })}
+                  placeholder="0"
+                  className="h-9 text-right tabular-nums"
+                />
+                <Input
+                  inputMode="decimal"
+                  value={r.lbp || ""}
+                  onChange={(e) => onChange(r.id, { lbp: Number(e.target.value.replace(/,/g, "")) || 0 })}
+                  placeholder="0"
+                  className="h-9 text-right tabular-nums"
+                />
+                <button
+                  onClick={() => onRemove(r.id)}
+                  className="grid size-7 place-items-center rounded-md text-muted hover:bg-rose-50 hover:text-rose-600"
+                  aria-label={`Remove ${r.label || "row"}`}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 px-1 text-[11px] text-muted">
+            {rows.length} line{rows.length > 1 ? "s" : ""} ·{" "}
+            {rows
+              .filter((r) => r.lbp)
+              .map((r) => `${r.label || "—"}: ${formatMoney(customRowUsd(r, lbpPerUsd), "USD")}`)
+              .join(" · ") || "LBP converted at the rate above"}
+          </p>
+        </>
+      ) : (
+        <p className="px-1 py-3 text-xs text-muted">{hint}</p>
+      )}
+
+      <Button variant="secondary" size="sm" className="mt-3 w-full" onClick={onAdd}>
+        <Plus className="size-4" /> Add line
+      </Button>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pocket calculator — type an expression or tap the keys
+// ---------------------------------------------------------------------------
+const CALC_KEYS = ["7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "%", "+"] as const;
+
+function MiniCalculator() {
+  const [expr, setExpr] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+  const live = evaluateExpression(expr);
+
+  function equals() {
+    if (live === null) return;
+    setHistory((h) => [`${expr} = ${live.toLocaleString("en-US", { maximumFractionDigits: 6 })}`, ...h].slice(0, 4));
+    setExpr(String(live));
+  }
+
+  return (
+    <Card className="p-4">
+      <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink">
+        <CalculatorIcon className="size-4" /> Calculator
+      </h3>
+      <Input
+        value={expr}
+        onChange={(e) => setExpr(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            equals();
+          }
+        }}
+        placeholder="e.g. 1,200,000/89500"
+        className="text-right text-lg font-semibold tabular-nums"
+        aria-label="Calculator expression"
+      />
+      <p className="mt-1 h-5 text-right text-sm tabular-nums text-muted">
+        {expr && live !== null ? `= ${live.toLocaleString("en-US", { maximumFractionDigits: 6 })}` : expr ? "…" : ""}
+      </p>
+
+      <div className="mt-2 grid grid-cols-4 gap-1.5">
+        {CALC_KEYS.map((k) => (
+          <button
+            key={k}
+            onClick={() => setExpr((v) => v + k)}
+            className={clsx(
+              "h-10 rounded-lg text-sm font-medium transition",
+              /[0-9.]/.test(k) ? "bg-subtle text-ink hover:bg-line" : "bg-brand-50 text-brand-700 hover:bg-brand-100 dark:bg-brand-950 dark:text-brand-300",
+            )}
+          >
+            {k === "*" ? "×" : k === "/" ? "÷" : k}
+          </button>
+        ))}
+        <button onClick={() => setExpr("")} className="h-10 rounded-lg bg-subtle text-sm font-medium text-muted hover:text-ink">
+          C
+        </button>
+        <button onClick={() => setExpr((v) => v.slice(0, -1))} className="h-10 rounded-lg bg-subtle text-sm font-medium text-muted hover:text-ink">
+          ⌫
+        </button>
+        <button
+          onClick={equals}
+          disabled={live === null}
+          className="col-span-2 h-10 rounded-lg bg-brand-600 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-40"
+        >
+          =
+        </button>
+      </div>
+
+      {history.length ? (
+        <ul className="mt-3 space-y-0.5 border-t border-line pt-2 text-[11px] tabular-nums text-muted">
+          {history.map((h, i) => (
+            <li key={i} className="truncate">
+              {h}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Card>
   );
 }

@@ -165,7 +165,7 @@ export function DebtsView() {
             <Button variant="secondary" onClick={() => setContactModal({ open: true, editing: null })}>
               <UserPlus className="size-4" /> Contact
             </Button>
-            <Button onClick={() => setTxModal({ open: true, editing: null })} disabled={!contacts.length}>
+            <Button onClick={() => setTxModal({ open: true, editing: null })}>
               <Plus className="size-4" /> Transaction
             </Button>
           </>
@@ -195,10 +195,15 @@ export function DebtsView() {
       ) : !contacts.length ? (
         <Card>
           <EmptyState icon={<HandCoins className="size-6" />} title="No contacts yet">
-            <p className="mb-4">Add the first person you lend to or borrow from.</p>
-            <Button onClick={() => setContactModal({ open: true, editing: null })}>
-              <UserPlus className="size-4" /> Add contact
-            </Button>
+            <p className="mb-4">Record a transaction and type the person's name right in the form — the contact is created for you.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => setTxModal({ open: true, editing: null })}>
+                <Plus className="size-4" /> New transaction
+              </Button>
+              <Button variant="secondary" onClick={() => setContactModal({ open: true, editing: null })}>
+                <UserPlus className="size-4" /> Add contact only
+              </Button>
+            </div>
           </EmptyState>
         </Card>
       ) : (
@@ -262,6 +267,13 @@ export function DebtsView() {
                         className="grid size-8 place-items-center rounded-lg text-muted hover:bg-subtle hover:text-ink disabled:opacity-40"
                       >
                         <FileDown className="size-4" />
+                      </button>
+                      <button
+                        title="Delete person and all their transactions"
+                        onClick={() => deleteContact.run(c)}
+                        className="grid size-8 place-items-center rounded-lg text-muted hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="size-4" />
                       </button>
                     </div>
                   </div>
@@ -425,6 +437,10 @@ export function DebtsView() {
         contactId={selectedId}
         onClose={() => setTxModal({ open: false })}
         onSaved={() => void txQ.reload()}
+        onContactCreated={async (id) => {
+          await contactsQ.reload();
+          setSelectedId(id);
+        }}
       />
     </>
   );

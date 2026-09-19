@@ -27,10 +27,12 @@ export const ASSET_CHANNELS: AssetChannel[] = [
   { key: "cash_lbp", group: "Physical Cash", label: "Cash LBP", currency: "LBP", valuation: "cash" },
   { key: "omt_usd", group: "OMT Wallet", label: "OMT USD", currency: "USD", valuation: "cash" },
   { key: "omt_lbp", group: "OMT Wallet", label: "OMT LBP", currency: "LBP", valuation: "cash" },
-  { key: "topup_usd", group: "Top-Up App", label: "Top-Up balance", currency: "USD", valuation: "cash" },
+  { key: "topup_usd", group: "Top-Up App", label: "Top-Up USD", currency: "USD", valuation: "cash" },
+  { key: "topup_lbp", group: "Top-Up App", label: "Top-Up LBP", currency: "LBP", valuation: "cash" },
   { key: "katsh_usd", group: "Katsh Wallet", label: "Katsh USD", currency: "USD", valuation: "cash" },
   { key: "katsh_lbp", group: "Katsh Wallet", label: "Katsh LBP", currency: "LBP", valuation: "cash" },
-  { key: "wee_usd", group: "Wee Card", label: "Wee balance", currency: "USD", valuation: "cash" },
+  { key: "wee_usd", group: "Wee Card", label: "Wee USD", currency: "USD", valuation: "cash" },
+  { key: "wee_lbp", group: "Wee Card", label: "Wee LBP", currency: "LBP", valuation: "cash" },
   { key: "ipocket_usd", group: "iPocket Wallet", label: "iPocket USD", currency: "USD", valuation: "cash" },
   { key: "ipocket_lbp", group: "iPocket Wallet", label: "iPocket LBP", currency: "LBP", valuation: "cash" },
   { key: "alfa_credit", group: "Telecom Credits", label: "Alfa credit $", currency: "USD", valuation: "telecom" },
@@ -41,6 +43,54 @@ export const ASSET_CHANNELS: AssetChannel[] = [
 
 export const CHANNEL_GROUPS = [...new Set(ASSET_CHANNELS.map((c) => c.group))];
 
+/**
+ * Free-form rows the user types on the Jarde page: "Others" and "Mahal Balance".
+ * Each row carries its own label and may hold a USD amount, an LBP amount, or both.
+ */
+export type CustomGroup = "others" | "mahal";
+export const CUSTOM_GROUPS: { key: CustomGroup; label: string; hint: string }[] = [
+  { key: "others", label: "Others", hint: "Anything not covered above" },
+  { key: "mahal", label: "Mahal Balance", hint: "Balances held at the shop" },
+];
+
+export interface CustomRow {
+  id: string;
+  group: CustomGroup;
+  label: string;
+  usd: number;
+  lbp: number;
+}
+
+export const emptyCustomRow = (group: CustomGroup): CustomRow => ({
+  id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
+  group,
+  label: "",
+  usd: 0,
+  lbp: 0,
+});
+
+/** Tolerant parse of whatever is stored in jarde_snapshots.custom_rows. */
+export function parseCustomRows(raw: unknown): CustomRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((r) => {
+    if (!r || typeof r !== "object") return [];
+    const o = r as Record<string, unknown>;
+    const group = o.group === "mahal" ? "mahal" : "others";
+    return [
+      {
+        id: typeof o.id === "string" ? o.id : emptyCustomRow(group).id,
+        group,
+        label: typeof o.label === "string" ? o.label : "",
+        usd: Number(o.usd) || 0,
+        lbp: Number(o.lbp) || 0,
+      },
+    ];
+  });
+}
+
+export const customRowUsd = (row: CustomRow, lbpPerUsd: number) =>
+  roundMoney(roundMoney(row.usd || 0, "USD") + lbpToUsd(row.lbp || 0, lbpPerUsd), "USD");
+
 export interface JardeInput {
   balances: Record<string, number | undefined>;
   lbpPerUsd: number;
@@ -48,6 +98,7 @@ export interface JardeInput {
   receivables: DualAmount; // from Debts page (pending, positive)
   payables: DualAmount; // from Debts page (pending, positive)
   telecomCreditsHeld: number; // Σ credit $ on Credits page (nominal)
+  customRows?: CustomRow[]; // Others / Mahal Balance
 }
 
 export interface JardeLine {
@@ -58,6 +109,7 @@ export interface JardeLine {
 
 export interface JardeResult {
   lines: JardeLine[];
+  customTotalsUsd: Record<CustomGroup, number>;
   byGroupUsd: Record<string, number>;
   nativeTotals: DualAmount; // cash-type channels only, before conversion
   liquidTotalUsd: number;
@@ -90,6 +142,19 @@ export function computeJarde(input: JardeInput): JardeResult {
     if (l.channel.valuation === "cash") native[l.channel.currency] += toMinor(l.nominal, l.channel.currency);
   }
 
+  // Free-form rows count as liquid assets, grouped under their own headings
+  const customTotalsCents: Record<CustomGroup, number> = { others: 0, mahal: 0 };
+  for (const row of input.customRows ?? []) {
+    const usd = customRowUsd(row, lbpPerUsd);
+    customTotalsCents[row.group] += cents(usd);
+    liquidCents += cents(usd);
+    native.USD += toMinor(row.usd || 0, "USD");
+    native.LBP += toMinor(row.lbp || 0, "LBP");
+  }
+  for (const g of CUSTOM_GROUPS) {
+    if (customTotalsCents[g.key]) byGroupCents[g.label] = (byGroupCents[g.label] ?? 0) + customTotalsCents[g.key];
+  }
+
   const receivablesUsd = roundMoney(input.receivables.USD + lbpToUsd(input.receivables.LBP, lbpPerUsd), "USD");
   const payablesUsd = roundMoney(input.payables.USD + lbpToUsd(input.payables.LBP, lbpPerUsd), "USD");
   const telecomHeldUsd = telecomToUsd(input.telecomCreditsHeld, telecomRate);
@@ -97,6 +162,7 @@ export function computeJarde(input: JardeInput): JardeResult {
 
   return {
     lines,
+    customTotalsUsd: { others: customTotalsCents.others / 100, mahal: customTotalsCents.mahal / 100 },
     byGroupUsd: Object.fromEntries(Object.entries(byGroupCents).map(([g, c]) => [g, c / 100])),
     nativeTotals: { USD: fromMinor(native.USD, "USD"), LBP: fromMinor(native.LBP, "LBP") },
     liquidTotalUsd: liquidCents / 100,

@@ -3,7 +3,7 @@
  * Loaded lazily (dynamic import) so the ~300 KB PDF engine only ships when
  * someone clicks "Export PDF".
  */
-import type { Contact, DebtTransaction } from "../types";
+import type { Contact, Currency, DebtTransaction } from "../types";
 import {
   type DualAmount,
   computeRunningBalance,
@@ -70,7 +70,13 @@ function summaryBoxes(doc: Doc, y: number, items: { label: string; value: string
 
 const tone = (v: number) => (v > 0 ? "pos" : v < 0 ? "neg" : undefined);
 
-/** Per-person statement: timestamped history + running balance + totals per currency. */
+/**
+ * Per-person statement.
+ * One ledger table per currency: Date & time | Description | Debt | Paid | Total
+ *   Debt  = they took / owe more (positive)
+ *   Paid  = money that came back / I owe them (negative)
+ *   Total = running balance after that line
+ */
 export async function downloadContactStatement(opts: {
   contact: Contact;
   transactions: DebtTransaction[];
@@ -91,64 +97,72 @@ export async function downloadContactStatement(opts: {
   ]);
 
   const rows = computeRunningBalance(transactions);
-  autoTable(doc, {
-    startY: y,
-    head: [["Date", "Time", "Description", "Type", "Status", "USD", "LBP", "Bal. USD", "Bal. LBP"]],
-    body: rows.map((r) => {
-      const sign = r.direction === "receivable" ? "+" : "-";
-      return [
-        fmtDate(r.occurred_at),
-        fmtTime(r.occurred_at),
-        r.description ?? "—",
-        r.direction === "receivable" ? "Owed to me" : "I owe",
-        r.status === "paid" ? "Paid" : "Pending",
-        r.currency === "USD" ? `${sign}${formatMoney(r.amount, "USD")}` : "",
-        r.currency === "LBP" ? `${sign}${formatMoney(r.amount, "LBP").replace(" LBP", "")}` : "",
-        formatMoney(r.running.USD, "USD"),
-        formatMoney(r.running.LBP, "LBP").replace(" LBP", ""),
-      ];
-    }),
-    styles: { fontSize: 8, cellPadding: 1.8, overflow: "linebreak" },
-    headStyles: { fillColor: BRAND, textColor: 255, fontStyle: "bold" },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      2: { cellWidth: 38 },
-      5: { halign: "right" },
-      6: { halign: "right" },
-      7: { halign: "right", fontStyle: "bold" },
-      8: { halign: "right", fontStyle: "bold" },
-    },
-    didParseCell: (d) => {
-      if (d.section === "body" && d.column.index === 4 && d.cell.raw === "Paid") d.cell.styles.textColor = [100, 116, 139];
-      if (d.section === "body" && (d.column.index === 5 || d.column.index === 6)) {
-        const raw = String(d.cell.raw);
-        if (raw.startsWith("+")) d.cell.styles.textColor = [4, 120, 87];
-        if (raw.startsWith("-")) d.cell.styles.textColor = [190, 18, 60];
-      }
-    },
-    margin: { left: 14, right: 14 },
-  });
+  const currencies: Currency[] = ["USD", "LBP"];
 
-  y = lastY(doc) + 6;
-  const t = ledgerTotals(transactions);
-  autoTable(doc, {
-    startY: y,
-    head: [["Totals (pending only)", "USD", "LBP"]],
-    body: [
-      ["Owed to me", formatMoney(t.receivable.USD, "USD"), formatMoney(t.receivable.LBP, "LBP")],
-      ["I owe", formatMoney(t.payable.USD, "USD"), formatMoney(t.payable.LBP, "LBP")],
-      ["Net balance", formatMoney(t.net.USD, "USD"), formatMoney(t.net.LBP, "LBP")],
-    ],
-    theme: "grid",
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: [30, 41, 59] },
-    columnStyles: { 1: { halign: "right" }, 2: { halign: "right" } },
-    didParseCell: (d) => {
-      if (d.section === "body" && d.row.index === 2) d.cell.styles.fontStyle = "bold";
-    },
-    margin: { left: 14, right: 14 },
-    tableWidth: 120,
-  });
+  for (const currency of currencies) {
+    const ofCurrency = rows.filter((r) => r.currency === currency);
+    if (!ofCurrency.length) continue;
+
+    const money = (v: number) => formatMoney(v, currency).replace(" LBP", "");
+    let debitTotal = 0;
+    let creditTotal = 0;
+
+    const body = ofCurrency.map((r) => {
+      const settled = r.status === "paid";
+      const isDebt = r.direction === "receivable";
+      if (!settled) {
+        if (isDebt) debitTotal += r.amount;
+        else creditTotal += r.amount;
+      }
+      return [
+        `${fmtDate(r.occurred_at)}  ${fmtTime(r.occurred_at)}`,
+        `${r.description ?? "—"}${settled ? "  (settled)" : ""}`,
+        isDebt ? money(r.amount) : "",
+        !isDebt ? money(r.amount) : "",
+        money(r.running[currency]),
+      ];
+    });
+
+    // section title
+    doc.setFont("helvetica", "bold").setFontSize(11).setTextColor(15, 23, 42);
+    doc.text(`${currency} Ledger`, 14, y + 4);
+    doc.setFont("helvetica", "normal").setTextColor(0, 0, 0);
+
+    autoTable(doc, {
+      startY: y + 7,
+      head: [["Date & time", "Description", "Debt", "Paid", "Total"]],
+      body,
+      foot: [["Totals", "", money(debitTotal), money(creditTotal), money(bal[currency])]],
+      styles: { fontSize: 8.5, cellPadding: 2, overflow: "linebreak" },
+      headStyles: { fillColor: BRAND, textColor: 255, fontStyle: "bold" },
+      footStyles: { fillColor: [30, 41, 59], textColor: 255, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 36 },
+        1: { cellWidth: "auto" },
+        2: { halign: "right", cellWidth: 28, textColor: [4, 120, 87] },
+        3: { halign: "right", cellWidth: 28, textColor: [190, 18, 60] },
+        4: { halign: "right", cellWidth: 32, fontStyle: "bold" },
+      },
+      didParseCell: (d) => {
+        if (d.section === "body" && d.column.index === 1 && String(d.cell.raw).includes("(settled)")) {
+          d.cell.styles.textColor = [148, 163, 184];
+        }
+        if (d.section === "foot" && (d.column.index === 2 || d.column.index === 3)) d.cell.styles.textColor = 255;
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    y = lastY(doc) + 10;
+    if (y > doc.internal.pageSize.getHeight() - 45 && currency !== currencies[currencies.length - 1]) {
+      doc.addPage();
+      y = 20;
+    }
+  }
+
+  if (!rows.length) {
+    doc.setFontSize(10).setTextColor(...MUTED).text("No transactions recorded yet.", 14, y + 6);
+  }
 
   footer(doc);
   doc.save(`statement_${fileSafe(contact.name)}_${new Date().toISOString().slice(0, 10)}.pdf`);
