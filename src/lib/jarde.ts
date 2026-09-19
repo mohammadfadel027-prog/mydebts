@@ -33,6 +33,10 @@ export const ASSET_CHANNELS: AssetChannel[] = [
   { key: "katsh_lbp", group: "Katsh Wallet", label: "Katsh LBP", currency: "LBP", valuation: "cash" },
   { key: "wee_usd", group: "Wee Card", label: "Wee USD", currency: "USD", valuation: "cash" },
   { key: "wee_lbp", group: "Wee Card", label: "Wee LBP", currency: "LBP", valuation: "cash" },
+  { key: "mahal_usd", group: "Mahal", label: "Mahal USD", currency: "USD", valuation: "cash" },
+  { key: "mahal_lbp", group: "Mahal", label: "Mahal LBP", currency: "LBP", valuation: "cash" },
+  { key: "whish_usd", group: "Whish", label: "Whish USD", currency: "USD", valuation: "cash" },
+  { key: "whish_lbp", group: "Whish", label: "Whish LBP", currency: "LBP", valuation: "cash" },
   { key: "ipocket_usd", group: "iPocket Wallet", label: "iPocket USD", currency: "USD", valuation: "cash" },
   { key: "ipocket_lbp", group: "iPocket Wallet", label: "iPocket LBP", currency: "LBP", valuation: "cash" },
   { key: "alfa_credit", group: "Telecom Credits", label: "Alfa credit $", currency: "USD", valuation: "telecom" },
@@ -60,6 +64,46 @@ export interface CustomRow {
   usd: number;
   lbp: number;
 }
+
+/** UI-side row: amounts stay as typed text so "-", "1." and "1,200.5" all survive. */
+export interface CustomRowDraft {
+  id: string;
+  group: CustomGroup;
+  label: string;
+  usd: string;
+  lbp: string;
+}
+
+/** "1,200.5" → 1200.5 · "-" → 0 · "" → 0. Accepts decimals and negatives. */
+export function parseAmount(text: string | number | null | undefined): number {
+  if (typeof text === "number") return Number.isFinite(text) ? text : 0;
+  const n = Number(String(text ?? "").replace(/[,\s]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export const draftToRow = (d: CustomRowDraft): CustomRow => ({
+  id: d.id,
+  group: d.group,
+  label: d.label,
+  usd: parseAmount(d.usd),
+  lbp: parseAmount(d.lbp),
+});
+
+export const rowToDraft = (r: CustomRow): CustomRowDraft => ({
+  id: r.id,
+  group: r.group,
+  label: r.label,
+  usd: r.usd ? String(r.usd) : "",
+  lbp: r.lbp ? String(r.lbp) : "",
+});
+
+export const emptyCustomRowDraft = (group: CustomGroup): CustomRowDraft => ({
+  id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
+  group,
+  label: "",
+  usd: "",
+  lbp: "",
+});
 
 export const emptyCustomRow = (group: CustomGroup): CustomRow => ({
   id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
@@ -120,7 +164,7 @@ export interface JardeResult {
 }
 
 export function channelUsdValue(c: AssetChannel, nominal: number, lbpPerUsd: number, telecomRate: number): number {
-  if (!nominal) return 0;
+  if (!nominal || !Number.isFinite(nominal)) return 0;
   if (c.valuation === "telecom") return telecomToUsd(nominal, telecomRate);
   return c.currency === "LBP" ? lbpToUsd(nominal, lbpPerUsd) : roundMoney(nominal, "USD");
 }

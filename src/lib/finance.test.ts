@@ -10,7 +10,7 @@ import {
   telecomToUsd,
   usdToLbp,
 } from "./finance";
-import { computeJarde } from "./jarde";
+import { computeJarde, draftToRow, parseAmount } from "./jarde";
 import { buildReminderMessage, normalizeLebanesePhone, whatsappLink } from "./whatsapp";
 import type { DebtTransaction } from "./types";
 
@@ -98,6 +98,47 @@ describe("jarde", () => {
     expect(r.receivablesUsd).toBe(310);
     expect(r.telecomHeldUsd).toBe(18.7);
     expect(r.netWorthUsd).toBe(1732.75); // 1444.05 + 310 + 18.7 − 40
+  });
+});
+
+describe("jarde decimals & negatives", () => {
+  it("parses typed text, including negatives and decimals", () => {
+    expect(parseAmount("1,200.50")).toBe(1200.5);
+    expect(parseAmount("-40.25")).toBe(-40.25);
+    expect(parseAmount("-")).toBe(0);
+    expect(parseAmount("")).toBe(0);
+    expect(parseAmount("abc")).toBe(0);
+  });
+
+  it("subtracts negative balances from the totals", () => {
+    const r = computeJarde({
+      balances: { cash_usd: 100.25, mahal_usd: -40.5, whish_lbp: -89_500 },
+      lbpPerUsd: 89_500,
+      telecomRate: 0.935,
+      receivables: { USD: 0, LBP: 0 },
+      payables: { USD: 0, LBP: 0 },
+      telecomCreditsHeld: 0,
+    });
+    expect(r.liquidTotalUsd).toBe(58.75); // 100.25 − 40.50 − 1.00
+    expect(r.netWorthUsd).toBe(58.75);
+  });
+
+  it("counts negative free-form rows", () => {
+    const rows = [
+      { id: "1", group: "mahal" as const, label: "Shop float", usd: "250.75", lbp: "" },
+      { id: "2", group: "mahal" as const, label: "Owed to supplier", usd: "-100.25", lbp: "" },
+    ].map(draftToRow);
+    const r = computeJarde({
+      balances: {},
+      lbpPerUsd: 89_500,
+      telecomRate: 0.935,
+      receivables: { USD: 0, LBP: 0 },
+      payables: { USD: 0, LBP: 0 },
+      telecomCreditsHeld: 0,
+      customRows: rows,
+    });
+    expect(r.customTotalsUsd.mahal).toBe(150.5);
+    expect(r.liquidTotalUsd).toBe(150.5);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   Bitcoin,
   Calculator as CalculatorIcon,
   CreditCard,
+  FileDown,
   History,
   Landmark,
   Plus,
@@ -27,12 +28,15 @@ import {
   CHANNEL_GROUPS,
   CUSTOM_GROUPS,
   type CustomGroup,
-  type CustomRow,
+  type CustomRowDraft,
   channelUsdValue,
   computeJarde,
   customRowUsd,
-  emptyCustomRow,
+  draftToRow,
+  emptyCustomRowDraft,
+  parseAmount,
   parseCustomRows,
+  rowToDraft,
 } from "@/lib/jarde";
 import { getSupabase } from "@/lib/supabase/client";
 import type { DebtTransaction, JardeSnapshot, TelecomCredit } from "@/lib/types";
@@ -44,39 +48,42 @@ const GROUP_ICON: Record<string, ReactNode> = {
   "Katsh Wallet": <Wallet className="size-4" />,
   "Wee Card": <CreditCard className="size-4" />,
   "iPocket Wallet": <Wallet className="size-4" />,
+  Mahal: <Store className="size-4" />,
+  Whish: <Wallet className="size-4" />,
   "Telecom Credits": <Smartphone className="size-4" />,
   "Crypto Exchanges": <Bitcoin className="size-4" />,
 };
 
-/** Keep raw strings while typing ("1,500,000", "12.") and parse for math. */
-const toNumber = (s: string | undefined) => {
-  const n = Number((s ?? "").replace(/,/g, ""));
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
+/** Keep raw strings while typing ("1,500,000", "12.", "-40") and parse for math. */
+const toNumber = (s: string | undefined) => parseAmount(s);
 
 export function JardeView() {
   const { settings, updateSettings } = useSettings();
 
   // Only people ticked "count in Jarde" on the Debts page (inner join filter)
-  const txQ = useSupabaseQuery<Pick<DebtTransaction, "id" | "direction" | "amount" | "currency" | "status" | "occurred_at">[]>((sb) =>
+  type JardeTx = Pick<DebtTransaction, "id" | "direction" | "amount" | "currency" | "status" | "occurred_at" | "contact_id"> & {
+    contacts: { name: string } | { name: string }[] | null;
+  };
+  const txQ = useSupabaseQuery<JardeTx[]>((sb) =>
     sb
       .from("debt_transactions")
-      .select("id,direction,amount,currency,status,occurred_at,contacts!inner(include_in_jarde)")
+      .select("id,direction,amount,currency,status,occurred_at,contact_id,contacts!inner(name,include_in_jarde)")
       .eq("status", "pending")
       .eq("contacts.include_in_jarde", true),
   );
-  const creditsQ = useSupabaseQuery<Pick<TelecomCredit, "credit_amount">[]>((sb) =>
-    sb.from("telecom_credits").select("credit_amount").eq("include_in_jarde", true),
+  const creditsQ = useSupabaseQuery<Pick<TelecomCredit, "id" | "person_name" | "provider" | "credit_amount">[]>((sb) =>
+    sb.from("telecom_credits").select("id,person_name,provider,credit_amount").eq("include_in_jarde", true),
   );
   const snapsQ = useSupabaseQuery<JardeSnapshot[]>((sb) =>
     sb.from("jarde_snapshots").select("*").order("taken_at", { ascending: false }).limit(12),
   );
 
   const [raw, setRaw] = useState<Record<string, string>>({});
-  const [customRows, setCustomRows] = useState<CustomRow[]>([]);
+  const [customRows, setCustomRows] = useState<CustomRowDraft[]>([]);
   const [rateRaw, setRateRaw] = useState("");
   const [note, setNote] = useState("");
   const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
 
   // Prefill inputs from the latest snapshot once
   const [hydrated, setHydrated] = useState(false);
@@ -85,7 +92,7 @@ export function JardeView() {
     const last = snapsQ.data?.[0];
     if (last) {
       setRaw(Object.fromEntries(Object.entries(last.balances).map(([k, v]) => [k, v ? String(v) : ""])));
-      setCustomRows(parseCustomRows((last as { custom_rows?: unknown }).custom_rows));
+      setCustomRows(parseCustomRows((last as { custom_rows?: unknown }).custom_rows).map(rowToDraft));
     }
     setHydrated(true);
   }, [hydrated, snapsQ.loading, snapsQ.data]);
@@ -104,6 +111,29 @@ export function JardeView() {
     [creditsQ.data],
   );
 
+  /** Signed balance per counted person: + they owe me, − I owe them. */
+  const debtRows = useMemo(() => {
+    const byId = new Map<string, { name: string; usd: number; lbp: number }>();
+    for (const t of txQ.data ?? []) {
+      const contact = Array.isArray(t.contacts) ? t.contacts[0] : t.contacts;
+      const row = byId.get(t.contact_id) ?? { name: contact?.name ?? "Unknown", usd: 0, lbp: 0 };
+      const sign = t.direction === "receivable" ? 1 : -1;
+      const amount = Number(t.amount) * sign;
+      if (t.currency === "USD") row.usd = Math.round((row.usd + amount) * 100) / 100;
+      else row.lbp += amount;
+      byId.set(t.contact_id, row);
+    }
+    return [...byId.values()].filter((r) => r.usd || r.lbp).sort((a, b) => a.name.localeCompare(b.name));
+  }, [txQ.data]);
+
+  const creditRows = useMemo(
+    () =>
+      (creditsQ.data ?? [])
+        .map((c) => ({ name: c.person_name, provider: c.provider, credit: Number(c.credit_amount) }))
+        .filter((c) => c.credit),
+    [creditsQ.data],
+  );
+
   const balances = useMemo(() => Object.fromEntries(ASSET_CHANNELS.map((c) => [c.key, toNumber(raw[c.key])])), [raw]);
 
   const result = useMemo(
@@ -115,7 +145,7 @@ export function JardeView() {
         receivables: debtTotals.receivable,
         payables: debtTotals.payable,
         telecomCreditsHeld: telecomHeld,
-        customRows,
+        customRows: customRows.map(draftToRow),
       }),
     [balances, lbpPerUsd, telecomRate, debtTotals, telecomHeld, customRows],
   );
@@ -131,8 +161,10 @@ export function JardeView() {
         .insert({
           lbp_per_usd: lbpPerUsd,
           telecom_rate: telecomRate,
-          balances: Object.fromEntries(Object.entries(balances).filter(([, v]) => v > 0)),
-          custom_rows: customRows.filter((r) => r.label.trim() || r.usd || r.lbp),
+          balances: Object.fromEntries(Object.entries(balances).filter(([, v]) => v !== 0)),
+          custom_rows: customRows.map(draftToRow).filter((r) => r.label.trim() || r.usd || r.lbp),
+          debt_rows: debtRows,
+          credit_rows: creditRows,
           liquid_total_usd: result.liquidTotalUsd,
           net_worth_usd: result.netWorthUsd,
           note: note.trim() || null,
@@ -149,11 +181,21 @@ export function JardeView() {
     await snapsQ.reload();
   });
 
+  async function exportSnapshot(snap: JardeSnapshot) {
+    setPdfBusy(snap.id);
+    try {
+      const { downloadJardeSnapshot } = await import("@/lib/pdf/jarde");
+      await downloadJardeSnapshot(snap, { ownerName: settings.display_name });
+    } finally {
+      setPdfBusy(null);
+    }
+  }
+
   if (!hydrated) return <Spinner />;
 
   const prev = snapsQ.data?.[0];
   const delta = prev ? result.netWorthUsd - Number(prev.net_worth_usd) : null;
-  const maxGroup = Math.max(1, ...Object.values(result.byGroupUsd));
+  const maxGroup = Math.max(1, ...Object.values(result.byGroupUsd).map((v) => Math.abs(v)));
 
   return (
     <>
@@ -211,14 +253,21 @@ export function JardeView() {
                               {c.currency === "USD" ? "$" : "LBP"}
                             </span>
                             <Input
-                              inputMode="decimal"
+                              inputMode="text"
                               placeholder="0"
                               value={raw[c.key] ?? ""}
                               onChange={(e) => setRaw((r) => ({ ...r, [c.key]: e.target.value }))}
                               onBlur={() =>
-                                setRaw((r) => ({ ...r, [c.key]: nominal ? nominal.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "" }))
+                                setRaw((r) => ({
+                                  ...r,
+                                  [c.key]: nominal ? nominal.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "",
+                                }))
                               }
-                              className={clsx("text-right tabular-nums", c.currency === "USD" ? "pl-7" : "pl-11")}
+                              className={clsx(
+                                "text-right tabular-nums",
+                                nominal < 0 && "text-rose-600",
+                                c.currency === "USD" ? "pl-7" : "pl-11",
+                              )}
                             />
                           </div>
                         </Field>
@@ -241,7 +290,7 @@ export function JardeView() {
                 rows={customRows.filter((r) => r.group === g.key)}
                 totalUsd={result.customTotalsUsd[g.key]}
                 lbpPerUsd={lbpPerUsd}
-                onAdd={() => setCustomRows((rs) => [...rs, emptyCustomRow(g.key)])}
+                onAdd={() => setCustomRows((rs) => [...rs, emptyCustomRowDraft(g.key)])}
                 onChange={(id, patch) => setCustomRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)))}
                 onRemove={(id) => setCustomRows((rs) => rs.filter((r) => r.id !== id))}
               />
@@ -308,7 +357,7 @@ export function JardeView() {
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-subtle">
-                      <div className="h-full rounded-full bg-brand-500" style={{ width: `${(v / maxGroup) * 100}%` }} />
+                      <div className="h-full rounded-full bg-brand-500" style={{ width: `${Math.min(100, Math.max(0, (v / maxGroup) * 100))}%` }} />
                     </div>
                   </li>
                 ))}
@@ -343,6 +392,15 @@ export function JardeView() {
                           <p className={clsx("text-xs", d >= 0 ? "text-emerald-600" : "text-rose-600")}>{formatMoney(d, "USD", { signed: true })}</p>
                         ) : null}
                       </div>
+                      <button
+                        onClick={() => exportSnapshot(s)}
+                        disabled={pdfBusy === s.id}
+                        className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-ink disabled:opacity-40"
+                        aria-label="Download snapshot PDF"
+                        title="PDF of everything counted in this snapshot"
+                      >
+                        <FileDown className="size-4" />
+                      </button>
                       <button
                         onClick={() => removeSnapshot.run(s.id)}
                         className="rounded-md p-1.5 text-muted hover:bg-rose-50 hover:text-rose-600"
@@ -402,11 +460,11 @@ function CustomTable({
   group: CustomGroup;
   title: string;
   hint: string;
-  rows: CustomRow[];
+  rows: CustomRowDraft[];
   totalUsd: number;
   lbpPerUsd: number;
   onAdd: () => void;
-  onChange: (id: string, patch: Partial<CustomRow>) => void;
+  onChange: (id: string, patch: Partial<CustomRowDraft>) => void;
   onRemove: (id: string) => void;
 }) {
   return (
@@ -439,18 +497,18 @@ function CustomTable({
                   className="h-9"
                 />
                 <Input
-                  inputMode="decimal"
-                  value={r.usd || ""}
-                  onChange={(e) => onChange(r.id, { usd: Number(e.target.value.replace(/,/g, "")) || 0 })}
+                  inputMode="text"
+                  value={r.usd}
+                  onChange={(e) => onChange(r.id, { usd: e.target.value })}
                   placeholder="0"
-                  className="h-9 text-right tabular-nums"
+                  className={clsx("h-9 text-right tabular-nums", parseAmount(r.usd) < 0 && "text-rose-600")}
                 />
                 <Input
-                  inputMode="decimal"
-                  value={r.lbp || ""}
-                  onChange={(e) => onChange(r.id, { lbp: Number(e.target.value.replace(/,/g, "")) || 0 })}
+                  inputMode="text"
+                  value={r.lbp}
+                  onChange={(e) => onChange(r.id, { lbp: e.target.value })}
                   placeholder="0"
-                  className="h-9 text-right tabular-nums"
+                  className={clsx("h-9 text-right tabular-nums", parseAmount(r.lbp) < 0 && "text-rose-600")}
                 />
                 <button
                   onClick={() => onRemove(r.id)}
@@ -465,8 +523,8 @@ function CustomTable({
           <p className="mt-2 px-1 text-[11px] text-muted">
             {rows.length} line{rows.length > 1 ? "s" : ""} ·{" "}
             {rows
-              .filter((r) => r.lbp)
-              .map((r) => `${r.label || "—"}: ${formatMoney(customRowUsd(r, lbpPerUsd), "USD")}`)
+              .filter((r) => parseAmount(r.lbp))
+              .map((r) => `${r.label || "—"}: ${formatMoney(customRowUsd(draftToRow(r), lbpPerUsd), "USD")}`)
               .join(" · ") || "LBP converted at the rate above"}
           </p>
         </>

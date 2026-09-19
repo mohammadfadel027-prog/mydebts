@@ -110,12 +110,27 @@ export interface VaultFolder {
   created_at: string;
 }
 
+export interface SnapshotDebtRow {
+  name: string;
+  usd: number;
+  lbp: number;
+}
+
+export interface SnapshotCreditRow {
+  name: string;
+  provider: string;
+  credit: number;
+}
+
 export interface JardeSnapshot {
   id: string;
   taken_at: string;
   lbp_per_usd: number;
   telecom_rate: number;
   balances: Record<string, number>;
+  custom_rows?: unknown;
+  debt_rows?: SnapshotDebtRow[];
+  credit_rows?: SnapshotCreditRow[];
   liquid_total_usd: number;
   net_worth_usd: number;
   note: string | null;
