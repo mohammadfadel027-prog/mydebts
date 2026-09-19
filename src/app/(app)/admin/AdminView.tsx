@@ -1,6 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { Check, Copy, KeyRound, RefreshCw, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Input, Modal, PageHeader, Spinner } from "@/components/ui";
 import { type AdminUserRow, createUser, listUsers, setUserAdmin, setUserPassword, setUserSuspended } from "./actions";
@@ -18,7 +19,9 @@ const fmt = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "never";
 
 export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean }) {
+  const router = useRouter();
   const [rows, setRows] = useState<AdminUserRow[] | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -32,7 +35,8 @@ export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean })
       setError(null);
     } else {
       setRows([]);
-      setError(res.error);
+      if (res.error.includes("Not signed in")) setSignedOut(true);
+      else setError(res.error);
     }
   }, []);
 
@@ -44,8 +48,10 @@ export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean })
     setBusy(id);
     setError(null);
     const res = await fn();
-    if (!res.ok) setError(res.error ?? "Something went wrong.");
-    else await reload();
+    if (!res.ok) {
+      if ((res.error ?? "").includes("Not signed in")) setSignedOut(true);
+      else setError(res.error ?? "Something went wrong.");
+    } else await reload();
     setBusy(null);
   }
 
@@ -92,6 +98,18 @@ export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean })
       />
 
       <ErrorNote error={error} />
+
+      {signedOut ? (
+        <Card className="mb-4 border-amber-300 bg-amber-50/70 p-4 dark:border-amber-900 dark:bg-amber-950/30">
+          <p className="text-sm font-medium text-ink">Your session has ended</p>
+          <p className="mt-1 text-xs text-muted">
+            This happens right after you change your own password. Sign in again with the new one to carry on.
+          </p>
+          <Button className="mt-3" size="sm" onClick={() => router.push("/login?next=%2Fadmin")}>
+            Go to sign in
+          </Button>
+        </Card>
+      ) : null}
 
       {reveal ? (
         <Card className="mb-4 border-emerald-300 bg-emerald-50/70 p-4 dark:border-emerald-900 dark:bg-emerald-950/30">
@@ -156,7 +174,12 @@ export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean })
                     <td className="px-4 py-3 text-muted">{fmt(u.lastSignInAt)}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap justify-end gap-1.5">
-                        <Button variant="secondary" size="sm" onClick={() => setResetFor(u)}>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setResetFor(u)}
+                          title={u.isSelf ? "Changing your own password signs you out" : "Set a new password for this user"}
+                        >
                           <KeyRound className="size-4" /> Password
                         </Button>
                         {!u.isSelf ? (
@@ -217,8 +240,14 @@ export function AdminView({ serviceKeyMissing }: { serviceKeyMissing: boolean })
         onClose={() => setResetFor(null)}
         onSubmit={async (password) => {
           if (!resetFor) return { ok: false as const, error: "No user selected." };
+          if (resetFor.isSelf && !confirm("This is your own account. You will be signed out and must log in again with the new password. Continue?")) {
+            return { ok: false as const, error: "Cancelled." };
+          }
           const res = await setUserPassword(resetFor.id, password);
-          if (res.ok) setReveal({ email: resetFor.email, password, label: "New password" });
+          if (res.ok) {
+            setReveal({ email: resetFor.email, password, label: "New password" });
+            if (resetFor.isSelf) setSignedOut(true);
+          }
           return res;
         }}
       />

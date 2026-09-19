@@ -26,14 +26,18 @@ export async function updateSession(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));
+  // Only redirect real page navigations. A Server Action POST redirected to
+  // /login comes back as an unparseable response ("An unexpected response was
+  // received from the server"), so let those through and answer them properly.
+  const isNavigation = request.method === "GET" || request.method === "HEAD";
 
-  if (!user && !isPublic) {
+  if (!user && !isPublic && isNavigation) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", path);
     return NextResponse.redirect(url);
   }
-  if (user && path === "/login") {
+  if (user && path === "/login" && isNavigation) {
     const url = request.nextUrl.clone();
     url.pathname = "/debts";
     url.search = "";
