@@ -19,6 +19,8 @@ export interface Contact {
   name: string;
   phone: string | null;
   notes: string | null;
+  /** Counted in the Jarde totals? Defaults to true. */
+  include_in_jarde: boolean;
   created_at: string;
 }
 
@@ -83,9 +85,28 @@ export interface VaultDocument {
   category: string;
   tags: string[];
   storage_path: string;
+  folder_id: string | null;
   mime_type: string;
   size_bytes: number;
   notes: string | null;
+  created_at: string;
+}
+
+export interface Note {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  color: string;
+  pinned: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VaultFolder {
+  id: string;
+  parent_id: string | null;
+  name: string;
   created_at: string;
 }
 
@@ -107,6 +128,7 @@ export interface TelecomCredit {
   kind: CreditKind;
   credit_amount: number;
   notes: string | null;
+  include_in_jarde: boolean;
   last_updated: string;
   created_at: string;
 }

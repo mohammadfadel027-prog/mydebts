@@ -57,10 +57,17 @@ const toNumber = (s: string | undefined) => {
 export function JardeView() {
   const { settings, updateSettings } = useSettings();
 
+  // Only people ticked "count in Jarde" on the Debts page (inner join filter)
   const txQ = useSupabaseQuery<Pick<DebtTransaction, "id" | "direction" | "amount" | "currency" | "status" | "occurred_at">[]>((sb) =>
-    sb.from("debt_transactions").select("id,direction,amount,currency,status,occurred_at").eq("status", "pending"),
+    sb
+      .from("debt_transactions")
+      .select("id,direction,amount,currency,status,occurred_at,contacts!inner(include_in_jarde)")
+      .eq("status", "pending")
+      .eq("contacts.include_in_jarde", true),
   );
-  const creditsQ = useSupabaseQuery<Pick<TelecomCredit, "credit_amount">[]>((sb) => sb.from("telecom_credits").select("credit_amount"));
+  const creditsQ = useSupabaseQuery<Pick<TelecomCredit, "credit_amount">[]>((sb) =>
+    sb.from("telecom_credits").select("credit_amount").eq("include_in_jarde", true),
+  );
   const snapsQ = useSupabaseQuery<JardeSnapshot[]>((sb) =>
     sb.from("jarde_snapshots").select("*").order("taken_at", { ascending: false }).limit(12),
   );
@@ -243,13 +250,16 @@ export function JardeView() {
 
           {/* Auto-linked data */}
           <Card className="p-4">
-            <h3 className="mb-3 text-sm font-semibold text-ink">Pulled automatically</h3>
+            <h3 className="mb-1 text-sm font-semibold text-ink">Pulled automatically</h3>
+            <p className="mb-3 text-xs text-muted">
+              Only people and credit lines ticked &quot;count in Jarde&quot; are included — untick anyone you do not want here.
+            </p>
             <div className="grid gap-3 sm:grid-cols-3">
-              <AutoTile href="/debts" label="Owed to me (Debts)" usd={result.receivablesUsd}
+              <AutoTile href="/debts" label="Owed to me (ticked people)" usd={result.receivablesUsd}
                 detail={`${formatMoney(debtTotals.receivable.USD, "USD")} + ${formatMoney(debtTotals.receivable.LBP, "LBP")}`} tone="pos" />
-              <AutoTile href="/credits" label="Telecom credit held by others" usd={result.telecomHeldUsd}
+              <AutoTile href="/credits" label="Telecom credit (ticked rows)" usd={result.telecomHeldUsd}
                 detail={`${formatMoney(telecomHeld, "USD")} credit × ${telecomRate}`} tone="pos" />
-              <AutoTile href="/debts" label="I owe (Debts)" usd={-result.payablesUsd}
+              <AutoTile href="/debts" label="I owe (ticked people)" usd={-result.payablesUsd}
                 detail={`${formatMoney(debtTotals.payable.USD, "USD")} + ${formatMoney(debtTotals.payable.LBP, "LBP")}`} tone="neg" />
             </div>
           </Card>

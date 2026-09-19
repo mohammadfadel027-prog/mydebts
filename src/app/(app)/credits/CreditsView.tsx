@@ -30,6 +30,8 @@ const PROVIDER_STYLE: Record<TelecomProvider, string> = {
 
 /** Integer-cent sum to avoid float drift across many rows. */
 const sumCredits = (rows: TelecomCredit[]) => rows.reduce((s, r) => s + Math.round(r.credit_amount * 100), 0) / 100;
+/** What Jarde will count: ticked rows only. */
+const included = (rows: TelecomCredit[]) => rows.filter((r) => r.include_in_jarde);
 
 export function CreditsView() {
   const { settings } = useSettings();
@@ -47,6 +49,18 @@ export function CreditsView() {
   const alfa = sumCredits(rows.filter((r) => r.provider === "alfa"));
   const touch = sumCredits(rows.filter((r) => r.provider === "touch"));
   const total = roundMoney(alfa + touch, "USD");
+  const inJarde = roundMoney(sumCredits(included(rows)), "USD");
+  const excludedCount = rows.length - included(rows).length;
+
+  const toggleJarde = useMutation(async (r: TelecomCredit) => {
+    const next = !r.include_in_jarde;
+    q.setData((d) => d?.map((x) => (x.id === r.id ? { ...x, include_in_jarde: next } : x)) ?? d);
+    const res = await getSupabase().from("telecom_credits").update({ include_in_jarde: next }).eq("id", r.id);
+    if (res.error) {
+      await q.reload();
+      throw new Error(res.error.message);
+    }
+  });
 
   const remove = useMutation(async (r: TelecomCredit) => {
     if (!confirm(`Remove ${r.person_name}'s ${r.provider} credit record?`)) return;
@@ -83,11 +97,12 @@ export function CreditsView() {
           <p className="text-2xl font-semibold tabular-nums">{formatMoney(telecomToUsd(total, rate), "USD")}</p>
           <p className="text-xs text-white/75">
             {formatMoney(total, "USD")} × {rate}
+            {excludedCount ? ` · ${formatMoney(telecomToUsd(inJarde, rate), "USD")} counted in Jarde` : ""}
           </p>
         </StatCard>
       </div>
 
-      <ErrorNote error={q.error || remove.error} />
+      <ErrorNote error={q.error || remove.error || toggleJarde.error} />
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
@@ -121,12 +136,13 @@ export function CreditsView() {
                   <th className="px-4 py-2 text-right font-medium">Real value</th>
                   <th className="px-4 py-2 font-medium">Last updated</th>
                   <th className="px-4 py-2 font-medium">Notes</th>
+                  <th className="px-4 py-2 text-center font-medium">In Jarde</th>
                   <th className="px-4 py-2" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {visible.map((r) => (
-                  <tr key={r.id} className="hover:bg-subtle/40">
+                  <tr key={r.id} className={clsx("hover:bg-subtle/40", !r.include_in_jarde && "opacity-60")}>
                     <td className="px-4 py-3">
                       <p className="font-medium text-ink">{r.person_name}</p>
                       <p className="text-xs text-muted">{r.kind === "owed" ? "Owes me credit" : "Stored on their line"}</p>
@@ -141,6 +157,16 @@ export function CreditsView() {
                     </td>
                     <td className="max-w-56 truncate px-4 py-3 text-muted" title={r.notes ?? ""}>
                       {r.notes || "—"}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={r.include_in_jarde}
+                        onChange={() => toggleJarde.run(r)}
+                        className="size-4 cursor-pointer accent-brand-600"
+                        title={r.include_in_jarde ? "Counted in Jarde — untick to exclude" : "Excluded from Jarde"}
+                        aria-label={`Count ${r.person_name} in Jarde`}
+                      />
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-0.5">

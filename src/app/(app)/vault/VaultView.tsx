@@ -6,10 +6,10 @@ import { useSettings } from "@/components/SettingsProvider";
 import { Badge, Button, Card, EmptyState, ErrorNote, Field, Input, Modal, PageHeader, Select, Spinner, Textarea } from "@/components/ui";
 import { unwrap, useMutation, useSupabaseQuery } from "@/lib/hooks";
 import { getSupabase } from "@/lib/supabase/client";
-import type { VaultDocument } from "@/lib/types";
+import type { VaultDocument, VaultFolder } from "@/lib/types";
+import { ALL, FolderPanel, UNFILED } from "./FolderPanel";
 
 const BUCKET = "vault";
-const CATEGORIES = ["Receipts", "IDs", "Contracts", "Bank & Wallets", "Medical", "Car", "Property", "Other"];
 const MAX_BYTES = 25 * 1024 * 1024;
 
 const isImage = (d: Pick<VaultDocument, "mime_type">) => d.mime_type.startsWith("image/");
@@ -19,10 +19,13 @@ const fileNameOf = (d: VaultDocument) => d.storage_path.split("/").pop()!.replac
 
 export function VaultView() {
   const q = useSupabaseQuery<VaultDocument[]>((sb) => sb.from("documents").select("*").order("created_at", { ascending: false }));
+  const foldersQ = useSupabaseQuery<VaultFolder[]>((sb) => sb.from("vault_folders").select("*").order("name"));
   const docs = useMemo(() => q.data ?? [], [q.data]);
+  const folders = useMemo(() => foldersQ.data ?? [], [foldersQ.data]);
+  const folderName = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders]);
 
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("");
+  const [folder, setFolder] = useState<string>(ALL);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [preview, setPreview] = useState<{ doc: VaultDocument; url: string } | null>(null);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -42,14 +45,27 @@ export function VaultView() {
       });
   }, [docs]);
 
+  const counts = useMemo(() => {
+    const byFolder = new Map<string, number>();
+    for (const d of docs) {
+      if (!d.folder_id) continue;
+      byFolder.set(d.folder_id, (byFolder.get(d.folder_id) ?? 0) + 1);
+      const parent = folders.find((f) => f.id === d.folder_id)?.parent_id;
+      if (parent) byFolder.set(parent, (byFolder.get(parent) ?? 0) + 1);
+    }
+    return { total: docs.length, unfiled: docs.filter((d) => !d.folder_id).length, byFolder };
+  }, [docs, folders]);
+
   const visible = useMemo(() => {
     const s = search.trim().toLowerCase().replace(/^#/, "");
+    const childIds = folders.filter((f) => f.parent_id === folder).map((f) => f.id);
     return docs.filter(
       (d) =>
-        (!category || d.category === category) &&
+        (folder === ALL ||
+          (folder === UNFILED ? !d.folder_id : d.folder_id === folder || (d.folder_id && childIds.includes(d.folder_id)))) &&
         (!s || d.title.toLowerCase().includes(s) || d.tags.some((t) => t.includes(s)) || d.notes?.toLowerCase().includes(s)),
     );
-  }, [docs, search, category]);
+  }, [docs, folders, search, folder]);
 
   const open = useMutation(async (doc: VaultDocument) => {
     const { data, error } = await getSupabase().storage.from(BUCKET).createSignedUrl(doc.storage_path, 60 * 10);
@@ -68,6 +84,12 @@ export function VaultView() {
     document.body.appendChild(a);
     a.click();
     a.remove();
+  });
+
+  const move = useMutation(async (doc: VaultDocument, folderId: string | null) => {
+    unwrap(await getSupabase().from("documents").update({ folder_id: folderId }).eq("id", doc.id));
+    setPreview((p) => (p && p.doc.id === doc.id ? { ...p, doc: { ...p.doc, folder_id: folderId } } : p));
+    await q.reload();
   });
 
   const remove = useMutation(async (doc: VaultDocument) => {
@@ -92,30 +114,24 @@ export function VaultView() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        <div className="relative min-w-56 flex-1">
+      <div className="mb-4">
+        <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
           <Input className="pl-9" placeholder="Search title, #tag or notes" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {["", ...CATEGORIES].map((c) => (
-            <button
-              key={c || "all"}
-              onClick={() => setCategory(c)}
-              className={clsx(
-                "rounded-full border px-3 py-1.5 text-xs font-medium transition",
-                category === c ? "border-brand-600 bg-brand-600 text-white" : "border-line bg-surface text-muted hover:text-ink",
-              )}
-            >
-              {c || "All"}
-              {c ? ` (${docs.filter((d) => d.category === c).length})` : ""}
-            </button>
-          ))}
-        </div>
       </div>
 
-      <ErrorNote error={q.error || open.error || download.error || remove.error} />
+      <ErrorNote error={q.error || foldersQ.error || open.error || download.error || remove.error || move.error} />
 
+      <div className="grid items-start gap-4 lg:grid-cols-[220px_1fr]">
+        <FolderPanel
+          folders={folders}
+          counts={counts}
+          selected={folder}
+          onSelect={setFolder}
+          onChanged={() => void foldersQ.reload()}
+        />
+        <div>
       {q.loading && !q.data ? (
         <Spinner />
       ) : !visible.length ? (
@@ -148,8 +164,8 @@ export function VaultView() {
                 <p className="truncate text-sm font-medium text-ink" title={d.title}>
                   {d.title}
                 </p>
-                <p className="text-[11px] text-muted">
-                  {d.category} · {fmtSize(d.size_bytes)}
+                <p className="truncate text-[11px] text-muted">
+                  {d.folder_id ? (folderName.get(d.folder_id) ?? "Unfiled") : "Unfiled"} · {fmtSize(d.size_bytes)}
                 </p>
                 <div className="mt-2 flex items-center justify-between">
                   <div className="flex min-w-0 flex-wrap gap-1 overflow-hidden">
@@ -174,7 +190,16 @@ export function VaultView() {
         </div>
       )}
 
-      <UploadForm open={uploadOpen} onClose={() => setUploadOpen(false)} onUploaded={() => void q.reload()} />
+        </div>
+      </div>
+
+      <UploadForm
+        open={uploadOpen}
+        folders={folders}
+        defaultFolderId={folder === ALL || folder === UNFILED ? null : folder}
+        onClose={() => setUploadOpen(false)}
+        onUploaded={() => void q.reload()}
+      />
 
       <Modal open={!!preview} onClose={() => setPreview(null)} title={preview?.doc.title ?? ""} wide>
         {preview ? (
@@ -191,7 +216,22 @@ export function VaultView() {
             )}
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <div className="text-muted">
-                {preview.doc.category} · {fmtSize(preview.doc.size_bytes)} · uploaded{" "}
+                <label className="mb-2 flex items-center gap-2 text-xs">
+                  Folder
+                  <Select
+                    value={preview.doc.folder_id ?? ""}
+                    onChange={(e) => move.run(preview.doc, e.target.value || null)}
+                    className="h-8 w-56 text-xs"
+                  >
+                    <option value="">Unfiled</option>
+                    {folderOptions(folders).map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                {fmtSize(preview.doc.size_bytes)} · uploaded{" "}
                 {new Date(preview.doc.created_at).toLocaleDateString("en-GB", { dateStyle: "medium" })}
                 {preview.doc.notes ? <p className="mt-1 text-ink">{preview.doc.notes}</p> : null}
               </div>
@@ -211,12 +251,36 @@ export function VaultView() {
   );
 }
 
-function UploadForm({ open, onClose, onUploaded }: { open: boolean; onClose: () => void; onUploaded: () => void }) {
+/** "Parent / Child" labels for folder dropdowns. */
+function folderOptions(folders: VaultFolder[]): { id: string; label: string }[] {
+  const roots = folders.filter((f) => !f.parent_id).sort((a, b) => a.name.localeCompare(b.name));
+  return roots.flatMap((r) => [
+    { id: r.id, label: r.name },
+    ...folders
+      .filter((f) => f.parent_id === r.id)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((c) => ({ id: c.id, label: `${r.name} / ${c.name}` })),
+  ]);
+}
+
+function UploadForm({
+  open,
+  folders,
+  defaultFolderId,
+  onClose,
+  onUploaded,
+}: {
+  open: boolean;
+  folders: VaultFolder[];
+  defaultFolderId: string | null;
+  onClose: () => void;
+  onUploaded: () => void;
+}) {
   const { userId } = useSettings();
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("Receipts");
+  const [folderId, setFolderId] = useState("");
   const [tags, setTags] = useState("");
   const [notes, setNotes] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -227,7 +291,8 @@ function UploadForm({ open, onClose, onUploaded }: { open: boolean; onClose: () 
     setTitle("");
     setTags("");
     setNotes("");
-  }, [open]);
+    setFolderId(defaultFolderId ?? "");
+  }, [open, defaultFolderId]);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -247,7 +312,7 @@ function UploadForm({ open, onClose, onUploaded }: { open: boolean; onClose: () 
 
     const ins = await sb.from("documents").insert({
       title: title.trim() || safeName,
-      category,
+      folder_id: folderId || null,
       tags: [...new Set(tags.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean))],
       storage_path: path,
       mime_type: file.type || "application/octet-stream",
@@ -308,10 +373,13 @@ function UploadForm({ open, onClose, onUploaded }: { open: boolean; onClose: () 
           <Input required value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Category">
-            <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-              {CATEGORIES.map((c) => (
-                <option key={c}>{c}</option>
+          <Field label="Folder">
+            <Select value={folderId} onChange={(e) => setFolderId(e.target.value)}>
+              <option value="">Unfiled</option>
+              {folderOptions(folders).map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
               ))}
             </Select>
           </Field>

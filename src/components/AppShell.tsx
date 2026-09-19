@@ -1,6 +1,6 @@
 "use client";
 import clsx from "clsx";
-import { FolderLock, HandCoins, ListTodo, LogOut, Receipt, Settings, Smartphone, Users, Wallet } from "lucide-react";
+import { FolderLock, HandCoins, ListTodo, LogOut, NotebookPen, Receipt, Settings, Smartphone, Users, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -13,6 +13,7 @@ const NAV = [
   { href: "/jarde", label: "Jarde", icon: Wallet },
   { href: "/credits", label: "Credits", icon: Smartphone },
   { href: "/todos", label: "To-Do", icon: ListTodo },
+  { href: "/notes", label: "Notes", icon: NotebookPen },
   { href: "/vault", label: "Vault", icon: FolderLock },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
@@ -105,14 +106,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile bottom nav (Settings lives in the top bar) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        {NAV.slice(0, 6).map(({ href, label, icon: Icon }) => {
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+        {NAV.filter((n) => n.href !== "/settings").map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
           return (
             <Link
               key={href}
               href={href}
-              className={clsx("flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium", active ? "text-brand-600" : "text-muted")}
+              className={clsx("flex flex-col items-center gap-0.5 py-2 text-[9px] font-medium", active ? "text-brand-600" : "text-muted")}
             >
               <Icon className="size-5" />
               {label}

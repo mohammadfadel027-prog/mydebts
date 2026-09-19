@@ -105,6 +105,17 @@ export function DebtsView() {
     await txQ.reload();
   });
 
+  const toggleJarde = useMutation(async (c: Contact) => {
+    const next = !c.include_in_jarde;
+    // optimistic: the checkbox flips immediately, the row is tiny
+    contactsQ.setData((d) => d?.map((x) => (x.id === c.id ? { ...x, include_in_jarde: next } : x)) ?? d);
+    const res = await getSupabase().from("contacts").update({ include_in_jarde: next }).eq("id", c.id);
+    if (res.error) {
+      await contactsQ.reload();
+      throw new Error(res.error.message);
+    }
+  });
+
   const deleteContact = useMutation(async (c: Contact) => {
     if (!confirm(`Delete ${c.name} and ALL of their transactions? This cannot be undone.`)) return;
     unwrap(await getSupabase().from("contacts").delete().eq("id", c.id));
@@ -149,7 +160,7 @@ export function DebtsView() {
   }
 
   const loading = contactsQ.loading || txQ.loading;
-  const actionError = togglePaid.error || deleteTx.error || deleteContact.error || contactsQ.error || txQ.error;
+  const actionError = togglePaid.error || deleteTx.error || deleteContact.error || toggleJarde.error || contactsQ.error || txQ.error;
 
   // ---- render --------------------------------------------------------------
   return (
@@ -244,7 +255,18 @@ export function DebtsView() {
                       {initials(c.name)}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-ink">{c.name}</p>
+                      <p className="flex items-center gap-1.5 truncate text-sm font-medium text-ink">
+                        <input
+                          type="checkbox"
+                          checked={c.include_in_jarde}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleJarde.run(c)}
+                          className="size-3.5 shrink-0 cursor-pointer accent-brand-600"
+                          title={c.include_in_jarde ? "Counted in Jarde — untick to exclude" : "Excluded from Jarde"}
+                          aria-label={`Count ${c.name} in Jarde`}
+                        />
+                        <span className={clsx("truncate", !c.include_in_jarde && "text-muted")}>{c.name}</span>
+                      </p>
                       <p className="flex flex-wrap gap-x-2 text-xs">
                         <Money amount={b.USD} currency="USD" toned />
                         <Money amount={b.LBP} currency="LBP" toned />
@@ -295,8 +317,22 @@ export function DebtsView() {
               <Card className="overflow-hidden">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4">
                   <div>
-                    <h2 className="text-lg font-semibold text-ink">{selected.name}</h2>
+                    <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold text-ink">
+                      {selected.name}
+                      {!selected.include_in_jarde ? (
+                        <Badge className="bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300">Not in Jarde</Badge>
+                      ) : null}
+                    </h2>
                     <p className="text-xs text-muted">{selected.phone || "No phone number"}</p>
+                    <label className="mt-1.5 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={selected.include_in_jarde}
+                        onChange={() => toggleJarde.run(selected)}
+                        className="size-3.5 cursor-pointer accent-brand-600"
+                      />
+                      Count this balance in Jarde
+                    </label>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <BalancePill label="USD" value={selectedBalance.USD} currency="USD" />
                       <BalancePill label="LBP" value={selectedBalance.LBP} currency="LBP" />
