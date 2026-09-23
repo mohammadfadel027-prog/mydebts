@@ -1,7 +1,14 @@
 "use client";
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSupabase } from "./supabase/client";
+
+/**
+ * Last result of every query, kept for the life of the tab. Going back to a
+ * page paints instantly from here while a fresh copy loads in the background —
+ * which matters a lot when the database is far away.
+ */
+const resultCache = new Map<string, unknown>();
 
 /**
  * Minimal data hook: runs `fn` on mount / when deps change, exposes reload().
@@ -11,11 +18,15 @@ export function useSupabaseQuery<T>(
   fn: (sb: SupabaseClient) => PromiseLike<{ data: T | null; error: PostgrestError | null }>,
   deps: unknown[] = [],
 ) {
-  const [data, setData] = useState<T | null>(null);
+  const cacheKey = useMemo(() => `${fn.toString()}|${JSON.stringify(deps)}`, deps);
+  const cached = resultCache.get(cacheKey) as T | undefined;
+  const [data, setData] = useState<T | null>(cached ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(cached === undefined);
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const keyRef = useRef(cacheKey);
+  keyRef.current = cacheKey;
   const seq = useRef(0);
 
   const reload = useCallback(async () => {
@@ -24,14 +35,20 @@ export function useSupabaseQuery<T>(
     const res = await fnRef.current(getSupabase());
     if (id !== seq.current) return; // a newer request superseded this one
     setError(res.error?.message ?? null);
-    if (!res.error) setData(res.data);
+    if (!res.error) {
+      setData(res.data);
+      if (res.data !== null) resultCache.set(keyRef.current, res.data);
+    }
     setLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
+    // show whatever we already have for this key, then revalidate
+    const hit = resultCache.get(cacheKey) as T | undefined;
+    if (hit !== undefined) setData(hit);
     void reload();
-  }, [reload]);
+  }, [reload, cacheKey]);
 
   return { data, setData, error, loading, reload };
 }

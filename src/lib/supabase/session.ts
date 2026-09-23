@@ -19,10 +19,11 @@ export async function updateSession(request: NextRequest) {
     },
   });
 
-  // Do not put logic between createServerClient and getUser (see Supabase SSR docs).
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims() verifies the access token locally against the project's ES256
+  // JWKS (cached in the runtime), so a normal request costs no Supabase call.
+  // It still refreshes the session — and writes the new cookies — when expired.
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims ?? null;
 
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => path.startsWith(p));

@@ -13,16 +13,30 @@ interface Ctx {
 
 const SettingsContext = createContext<Ctx | null>(null);
 
-export function SettingsProvider({ userId, email, children }: { userId: string; email: string | null; children: ReactNode }) {
-  const [settings, setSettings] = useState<UserSettings>({
-    user_id: userId,
-    lbp_per_usd: DEFAULT_LBP_PER_USD,
-    telecom_rate: DEFAULT_TELECOM_RATE,
-    display_name: null,
-    is_admin: false,
-  });
+export function SettingsProvider({
+  userId,
+  email,
+  initialSettings,
+  children,
+}: {
+  userId: string;
+  email: string | null;
+  /** Rendered on the server, so the first paint already has the real values. */
+  initialSettings?: UserSettings | null;
+  children: ReactNode;
+}) {
+  const [settings, setSettings] = useState<UserSettings>(
+    initialSettings ?? {
+      user_id: userId,
+      lbp_per_usd: DEFAULT_LBP_PER_USD,
+      telecom_rate: DEFAULT_TELECOM_RATE,
+      display_name: null,
+      is_admin: false,
+    },
+  );
 
   useEffect(() => {
+    if (initialSettings) return; // already have it from the server
     const sb = getSupabase();
     sb.from("user_settings")
       .select("*")
@@ -41,7 +55,7 @@ export function SettingsProvider({ userId, email, children }: { userId: string; 
           await sb.from("user_settings").insert({ user_id: userId });
         }
       });
-  }, [userId]);
+  }, [userId, initialSettings]);
 
   const updateSettings = useCallback<Ctx["updateSettings"]>(
     async (patch) => {
