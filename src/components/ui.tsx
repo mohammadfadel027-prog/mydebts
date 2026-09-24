@@ -20,11 +20,11 @@ import { formatMoney } from "@/lib/finance";
 // ---------------------------------------------------------------------------
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "whatsapp";
 const variants: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white hover:bg-brand-700 shadow-sm",
-  secondary: "bg-surface border border-line text-ink hover:bg-subtle",
-  ghost: "text-muted hover:bg-subtle hover:text-ink",
-  danger: "bg-rose-600 text-white hover:bg-rose-700",
-  whatsapp: "bg-[#25D366] text-white hover:bg-[#1ebe5b] shadow-sm",
+  primary: "bg-brand-600 text-white shadow-sm shadow-brand-950/10 hover:bg-brand-700 active:translate-y-px",
+  secondary: "border border-line bg-surface text-ink shadow-sm shadow-slate-950/[0.02] hover:border-slate-300 hover:bg-subtle active:translate-y-px",
+  ghost: "text-muted hover:bg-subtle hover:text-ink active:bg-line/70",
+  danger: "bg-rose-600 text-white shadow-sm shadow-rose-950/10 hover:bg-rose-700 active:translate-y-px",
+  whatsapp: "bg-[#25D366] text-white shadow-sm shadow-emerald-950/10 hover:bg-[#1ebe5b] active:translate-y-px",
 };
 
 export const Button = forwardRef<
@@ -36,12 +36,12 @@ export const Button = forwardRef<
       ref={ref}
       disabled={disabled || loading}
       className={clsx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors",
+        "inline-flex items-center justify-center gap-2 rounded-xl font-medium transition duration-150 ease-out",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",
-        "disabled:cursor-not-allowed disabled:opacity-50",
-        size === "sm" && "h-8 px-2.5 text-xs",
+        "disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none",
+        size === "sm" && "h-9 px-3 text-xs",
         size === "md" && "h-10 px-4 text-sm",
-        size === "icon" && "h-9 w-9 text-sm",
+        size === "icon" && "size-10 text-sm",
         variants[variant],
         className,
       )}
@@ -57,34 +57,34 @@ export const Button = forwardRef<
 // Form controls
 // ---------------------------------------------------------------------------
 const control =
-  "w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 " +
-  "focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20 disabled:opacity-60";
+  "w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink shadow-sm shadow-slate-950/[0.02] placeholder:text-muted/70 " +
+  "transition duration-150 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:opacity-60";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
   ref,
 ) {
-  return <input ref={ref} className={clsx(control, "h-10", className)} {...rest} />;
+  return <input ref={ref} className={clsx(control, "h-11", className)} {...rest} />;
 });
 
 export function Select({ className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={clsx(control, "h-10 pr-8", className)} {...rest}>
+    <select className={clsx(control, "h-11 pr-8", className)} {...rest}>
       {children}
     </select>
   );
 }
 
 export function Textarea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className={clsx(control, "min-h-20 py-2", className)} {...rest} />;
+  return <textarea className={clsx(control, "min-h-24 py-2.5", className)} {...rest} />;
 }
 
 export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={clsx("flex flex-col gap-1.5", className)}>
-      <span className="text-xs font-medium text-muted">{label}</span>
+      <span className="text-[13px] font-medium text-ink/80">{label}</span>
       {children}
-      {hint ? <span className="text-xs text-muted">{hint}</span> : null}
+      {hint ? <span className="text-xs leading-relaxed text-muted">{hint}</span> : null}
     </label>
   );
 }
@@ -102,7 +102,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="radiogroup" className={clsx("inline-flex rounded-lg bg-subtle p-1", className)}>
+    <div role="radiogroup" className={clsx("inline-flex rounded-xl border border-line/80 bg-subtle p-1", className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -111,8 +111,8 @@ export function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={clsx(
-            "flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition",
-            value === o.value ? clsx("bg-surface shadow-sm", o.activeClass ?? "text-ink") : "text-muted hover:text-ink",
+            "min-h-8 flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition duration-150",
+            value === o.value ? clsx("bg-surface shadow-sm shadow-slate-950/[0.06]", o.activeClass ?? "text-ink") : "text-muted hover:text-ink",
           )}
         >
           {o.label}
@@ -140,7 +140,7 @@ export function CurrencySwitch({ value, onChange }: { value: Currency; onChange:
 // ---------------------------------------------------------------------------
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={clsx("rounded-2xl border border-line bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.04)]", className)} {...rest}>
+    <div className={clsx("rounded-2xl border border-line/90 bg-surface shadow-[0_2px_8px_rgba(15,23,42,0.035)]", className)} {...rest}>
       {children}
     </div>
   );
@@ -148,10 +148,10 @@ export function Card({ className, children, ...rest }: { className?: string; chi
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 sm:mb-7">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
-        {subtitle ? <p className="mt-1 text-sm text-muted">{subtitle}</p> : null}
+        <h1 className="text-[25px] font-semibold tracking-[-0.035em] text-ink sm:text-[28px]">{title}</h1>
+        {subtitle ? <p className="mt-1.5 text-sm leading-relaxed text-muted">{subtitle}</p> : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
@@ -172,10 +172,10 @@ export function StatCard({
   return (
     <Card
       className={clsx(
-        "p-4",
-        tone === "positive" && "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30",
-        tone === "negative" && "border-rose-200 bg-rose-50/60 dark:border-rose-900 dark:bg-rose-950/30",
-        tone === "brand" && "border-brand-600 bg-brand-600 text-white",
+        "p-4 sm:p-5",
+        tone === "positive" && "border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30",
+        tone === "negative" && "border-rose-200/80 bg-rose-50/60 dark:border-rose-900 dark:bg-rose-950/30",
+        tone === "brand" && "border-brand-600 bg-gradient-to-br from-brand-600 to-brand-700 text-white shadow-md shadow-brand-950/10",
       )}
     >
       <div className={clsx("flex items-center gap-2 text-xs font-medium uppercase tracking-wide", tone === "brand" ? "text-white/80" : "text-muted")}>
@@ -197,9 +197,9 @@ export function Badge({ children, className }: { children: ReactNode; className?
 
 export function EmptyState({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
-      {icon ? <div className="mb-1 rounded-full bg-subtle p-3 text-muted">{icon}</div> : null}
-      <p className="font-medium text-ink">{title}</p>
+    <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-16 text-center">
+      {icon ? <div className="mb-1 rounded-2xl border border-line bg-subtle p-3.5 text-muted">{icon}</div> : null}
+      <p className="font-semibold text-ink">{title}</p>
       {children ? <div className="max-w-sm text-sm text-muted">{children}</div> : null}
     </div>
   );

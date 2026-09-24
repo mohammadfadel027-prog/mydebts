@@ -21,12 +21,12 @@
 }
 
 :root {
-  --canvas: #f6f7f9;
+  --canvas: #f5f7fa;
   --surface: #ffffff;
-  --subtle: #f1f5f9;
-  --line: #e2e8f0;
-  --ink: #0f172a;
-  --muted: #64748b;
+  --subtle: #f1f4f8;
+  --line: #e3e8ef;
+  --ink: #17212f;
+  --muted: #667386;
   color-scheme: light;
 }
 
@@ -43,10 +43,68 @@
 }
 
 body {
-  background: var(--canvas);
+  background:
+    radial-gradient(ellipse at 85% -10%, rgb(20 184 166 / 5%), transparent 35rem),
+    var(--canvas);
   color: var(--ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgb(20 184 166 / 20%);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:not(:disabled),
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+th {
+  white-space: nowrap;
+}
+
+td,
+th {
+  vertical-align: middle;
+}
+
+tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a,
+  button,
+  input,
+  select,
+  textarea {
+    transition-duration: 160ms;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Hide number spinners on money inputs */

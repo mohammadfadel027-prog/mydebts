@@ -12,7 +12,9 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(params.get("error") ? "Sign-in link expired or invalid." : null);
-  const [info, setInfo] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(
+    params.get("timeout") ? "You were signed out after 12 minutes without activity. Please sign in again." : null,
+  );
   const [pending, setPending] = useState(false);
 
   async function onSubmit(e: FormEvent) {
