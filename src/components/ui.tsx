@@ -20,10 +20,10 @@ import { formatMoney } from "@/lib/finance";
 // ---------------------------------------------------------------------------
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "whatsapp";
 const variants: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white shadow-sm shadow-brand-950/10 hover:bg-brand-700 active:translate-y-px",
-  secondary: "border border-line bg-surface text-ink shadow-sm shadow-slate-950/[0.02] hover:border-slate-300 hover:bg-subtle active:translate-y-px",
-  ghost: "text-muted hover:bg-subtle hover:text-ink active:bg-line/70",
-  danger: "bg-rose-600 text-white shadow-sm shadow-rose-950/10 hover:bg-rose-700 active:translate-y-px",
+  primary: "bg-gradient-to-b from-brand-500 to-brand-700 text-white shadow-md shadow-brand-950/20 hover:brightness-105 active:translate-y-px",
+  secondary: "border border-line bg-surface text-ink shadow-sm shadow-slate-950/[0.02] hover:border-slate-300 hover:bg-subtle active:translate-y-px dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-slate-700",
+  ghost: "text-muted hover:bg-subtle hover:text-ink active:bg-line/70 dark:hover:bg-slate-800",
+  danger: "bg-gradient-to-b from-rose-500 to-rose-700 text-white shadow-md shadow-rose-950/20 hover:brightness-105 active:translate-y-px",
   whatsapp: "bg-[#25D366] text-white shadow-sm shadow-emerald-950/10 hover:bg-[#1ebe5b] active:translate-y-px",
 };
 
@@ -58,7 +58,7 @@ export const Button = forwardRef<
 // ---------------------------------------------------------------------------
 const control =
   "w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink shadow-sm shadow-slate-950/[0.02] placeholder:text-muted/70 " +
-  "transition duration-150 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:opacity-60";
+  "transition duration-150 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:bg-slate-800/90";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
@@ -140,7 +140,7 @@ export function CurrencySwitch({ value, onChange }: { value: Currency; onChange:
 // ---------------------------------------------------------------------------
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={clsx("rounded-2xl border border-line/90 bg-surface shadow-[0_2px_8px_rgba(15,23,42,0.035)]", className)} {...rest}>
+    <div className={clsx("rounded-2xl border border-line/90 bg-surface shadow-[0_2px_8px_rgba(15,23,42,0.035)] dark:border-slate-700/90 dark:bg-gradient-to-br dark:from-slate-800 dark:to-slate-900 dark:shadow-[0_10px_30px_rgba(0,0,0,0.18)]", className)} {...rest}>
       {children}
     </div>
   );
@@ -173,9 +173,9 @@ export function StatCard({
     <Card
       className={clsx(
         "p-4 sm:p-5",
-        tone === "positive" && "border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30",
-        tone === "negative" && "border-rose-200/80 bg-rose-50/60 dark:border-rose-900 dark:bg-rose-950/30",
-        tone === "brand" && "border-brand-600 bg-gradient-to-br from-brand-600 to-brand-700 text-white shadow-md shadow-brand-950/10",
+        tone === "positive" && "border-emerald-200/80 bg-emerald-50/60 dark:border-emerald-800 dark:from-emerald-950/80 dark:to-slate-900",
+        tone === "negative" && "border-rose-200/80 bg-rose-50/60 dark:border-rose-900 dark:from-rose-950/70 dark:to-slate-900",
+        tone === "brand" && "border-brand-600 bg-gradient-to-br from-brand-600 to-brand-700 text-white shadow-md shadow-brand-950/20",
       )}
     >
       <div className={clsx("flex items-center gap-2 text-xs font-medium uppercase tracking-wide", tone === "brand" ? "text-white/80" : "text-muted")}>

@@ -85,7 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile top bar */}
       <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-line/90 bg-surface/95 px-4 shadow-[0_2px_12px_rgba(15,23,42,0.035)] backdrop-blur-xl lg:hidden">
         <div className="flex items-center gap-2">
-          <div className="grid size-8 place-items-center rounded-lg bg-brand-600 text-white">
+          <div className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-sm shadow-brand-950/20">
             <HandCoins className="size-4" />
           </div>
           <span className="text-xs tabular-nums text-muted">{settings.lbp_per_usd.toLocaleString("en-US")} LBP/$</span>
@@ -110,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile bottom nav (Settings lives in the top bar) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line/90 bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-6px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line/90 bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-6px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl dark:border-slate-700 dark:bg-slate-900/95 lg:hidden">
         {NAV.filter((n) => n.href !== "/settings").map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
           return (

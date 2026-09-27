@@ -9,6 +9,7 @@ import {
   History,
   Landmark,
   Plus,
+  PencilLine,
   Save,
   Smartphone,
   Store,
@@ -19,7 +20,7 @@ import {
 import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useSettings } from "@/components/SettingsProvider";
-import { Button, Card, ErrorNote, Field, Input, PageHeader, Spinner } from "@/components/ui";
+import { Button, Card, ErrorNote, Field, Input, Modal, PageHeader, Spinner } from "@/components/ui";
 import { evaluateExpression } from "@/lib/calc";
 import { formatMoney, ledgerTotals, telecomToUsd } from "@/lib/finance";
 import { unwrap, useMutation, useSupabaseQuery } from "@/lib/hooks";
@@ -84,6 +85,8 @@ export function JardeView() {
   const [note, setNote] = useState("");
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [adjustingSnapshot, setAdjustingSnapshot] = useState<JardeSnapshot | null>(null);
+  const [adjustmentAmount, setAdjustmentAmount] = useState("");
 
   // Prefill inputs from the latest snapshot once
   const [hydrated, setHydrated] = useState(false);
@@ -181,6 +184,36 @@ export function JardeView() {
     await snapsQ.reload();
   });
 
+  const adjustSnapshot = useMutation(async (direction: 1 | -1) => {
+    if (!adjustingSnapshot) return;
+    const amount = parseAmount(adjustmentAmount);
+    if (amount <= 0) throw new Error("Enter an amount greater than zero.");
+
+    const delta = Math.round(amount * 100) / 100 * direction;
+    const customRows = parseCustomRows(adjustingSnapshot.custom_rows);
+    customRows.push({
+      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2),
+      group: "others",
+      label: "Manual snapshot adjustment",
+      usd: delta,
+      lbp: 0,
+    });
+
+    unwrap(
+      await getSupabase()
+        .from("jarde_snapshots")
+        .update({
+          custom_rows: customRows,
+          liquid_total_usd: Math.round((Number(adjustingSnapshot.liquid_total_usd) + delta) * 100) / 100,
+          net_worth_usd: Math.round((Number(adjustingSnapshot.net_worth_usd) + delta) * 100) / 100,
+        })
+        .eq("id", adjustingSnapshot.id),
+    );
+    setAdjustingSnapshot(null);
+    setAdjustmentAmount("");
+    await snapsQ.reload();
+  });
+
   async function exportSnapshot(snap: JardeSnapshot) {
     setPdfBusy(snap.id);
     try {
@@ -208,7 +241,7 @@ export function JardeView() {
           </Button>
         }
       />
-      <ErrorNote error={save.error || txQ.error || creditsQ.error || snapsQ.error || removeSnapshot.error} />
+      <ErrorNote error={save.error || txQ.error || creditsQ.error || snapsQ.error || removeSnapshot.error || adjustSnapshot.error} />
 
       <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
         {/* ---------------- Inputs ---------------- */}
@@ -393,6 +426,18 @@ export function JardeView() {
                         ) : null}
                       </div>
                       <button
+                        onClick={() => {
+                          adjustSnapshot.setError(null);
+                          setAdjustingSnapshot(s);
+                          setAdjustmentAmount("");
+                        }}
+                        className="grid size-10 place-items-center rounded-md text-muted hover:bg-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+                        aria-label="Adjust snapshot amount"
+                        title="Add or remove an amount from this saved snapshot"
+                      >
+                        <PencilLine className="size-4" />
+                      </button>
+                      <button
                         onClick={() => exportSnapshot(s)}
                         disabled={pdfBusy === s.id}
                         className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-ink disabled:opacity-40"
@@ -418,6 +463,43 @@ export function JardeView() {
           </Card>
         </div>
       </div>
+
+      <Modal
+        open={Boolean(adjustingSnapshot)}
+        onClose={() => {
+          setAdjustingSnapshot(null);
+          setAdjustmentAmount("");
+          adjustSnapshot.setError(null);
+        }}
+        title="Adjust saved snapshot"
+      >
+        {adjustingSnapshot ? (
+          <form className="space-y-4" onSubmit={(e) => e.preventDefault()}>
+            <p className="text-sm text-muted">
+              This adjustment applies only to the snapshot from {new Date(adjustingSnapshot.taken_at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}.
+              It will be saved as a manual line in the snapshot details.
+            </p>
+            <Field label="Amount to adjust (USD)">
+              <Input
+                autoFocus
+                inputMode="decimal"
+                placeholder="0.00"
+                value={adjustmentAmount}
+                onChange={(e) => setAdjustmentAmount(e.target.value)}
+              />
+            </Field>
+            {adjustSnapshot.error ? <ErrorNote error={adjustSnapshot.error} /> : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => void adjustSnapshot.run(-1)} loading={adjustSnapshot.pending}>
+                Remove amount
+              </Button>
+              <Button type="button" onClick={() => void adjustSnapshot.run(1)} loading={adjustSnapshot.pending}>
+                Add amount
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
     </>
   );
 }

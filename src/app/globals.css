@@ -32,19 +32,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --canvas: #0b1120;
-    --surface: #111827;
-    --subtle: #1e293b;
-    --line: #273449;
-    --ink: #e5e7eb;
-    --muted: #94a3b8;
+    --canvas: #0c1423;
+    --surface: #152136;
+    --subtle: #1c2a40;
+    --line: #2d3d56;
+    --ink: #edf3fb;
+    --muted: #a3b1c5;
     color-scheme: dark;
   }
 }
 
 body {
   background:
-    radial-gradient(ellipse at 85% -10%, rgb(20 184 166 / 5%), transparent 35rem),
+    radial-gradient(ellipse at 85% -10%, rgb(20 184 166 / 8%), transparent 38rem),
     var(--canvas);
   color: var(--ink);
   font-family: var(--font-sans);
