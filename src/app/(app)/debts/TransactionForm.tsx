@@ -1,13 +1,12 @@
 "use client";
 import { type FormEvent, useEffect, useState } from "react";
-import { Button, CurrencySwitch, ErrorNote, Field, Input, Modal, Segmented, Select } from "@/components/ui";
+import { Button, CurrencySwitch, ErrorNote, Field, Input, Modal, Segmented } from "@/components/ui";
 import { formatMoney, parseAmountInput, roundMoney } from "@/lib/finance";
 import { localDateIso, localTimeHm, useMutation, unwrap } from "@/lib/hooks";
 import { getSupabase } from "@/lib/supabase/client";
 import type { Contact, Currency, DebtDirection, DebtStatus, DebtTransaction } from "@/lib/types";
 import { normalizeLebanesePhone } from "@/lib/whatsapp";
-
-const NEW_CONTACT = "__new__";
+import { ContactPicker, NEW_CONTACT } from "./ContactPicker";
 
 export function TransactionForm({
   open,
@@ -41,7 +40,7 @@ export function TransactionForm({
   useEffect(() => {
     if (!open) return;
     const when = editing ? new Date(editing.occurred_at) : new Date();
-    setCid(editing?.contact_id ?? contactId ?? (contacts.length ? "" : NEW_CONTACT));
+    setCid(editing?.contact_id ?? contactId ?? "");
     setDirection(editing?.direction ?? "receivable");
     setAmountRaw(editing ? String(editing.amount) : "");
     setCurrency(editing?.currency ?? "USD");
@@ -119,37 +118,55 @@ export function TransactionForm({
           ]}
         />
 
-        <Field label="Person">
-          <Select required value={cid} onChange={(e) => setCid(e.target.value)}>
-            <option value="" disabled>
-              Select contact…
-            </option>
-            <option value={NEW_CONTACT}>+ New person…</option>
-            {contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {cid !== NEW_CONTACT ? (
+          <Field label="Person" hint={contacts.length > 8 ? `${contacts.length} contacts — start typing to filter` : undefined}>
+            <ContactPicker
+              contacts={contacts}
+              value={cid}
+              autoFocus={!editing && !contactId}
+              onChange={setCid}
+              onPickNew={(typedName) => {
+                setNewName(typedName);
+                setCid(NEW_CONTACT);
+              }}
+            />
+          </Field>
+        ) : null}
 
         {cid === NEW_CONTACT ? (
-          <div className="grid gap-3 rounded-xl border border-dashed border-brand-500/60 bg-brand-50/40 p-3 sm:grid-cols-2 dark:bg-brand-950/20">
+          <div className="rounded-xl border border-dashed border-brand-500/60 bg-brand-50/40 p-3 dark:bg-brand-950/20">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-brand-300">New person</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCid("");
+                  setNewName("");
+                  setNewPhone("");
+                }}
+                className="text-xs font-medium text-muted underline underline-offset-2 hover:text-ink"
+              >
+                Pick an existing person instead
+              </button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
             <Field label="New person's name">
-              <Input
-                autoFocus={cid === NEW_CONTACT}
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. Rami Haddad"
-              />
+              <Input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Rami Haddad" />
             </Field>
             <Field
               label="WhatsApp number (optional)"
               hint={newPhone && !normalizeLebanesePhone(newPhone) ? <span className="text-amber-600">Not a valid Lebanese number</span> : undefined}
             >
-              <Input type="tel" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="70 123 456" />
+              <Input
+                autoFocus
+                type="tel"
+                inputMode="tel"
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                placeholder="70 123 456"
+              />
             </Field>
+            </div>
           </div>
         ) : null}
 
@@ -159,7 +176,7 @@ export function TransactionForm({
             hint={amount !== null ? formatMoney(amount, currency) : currency === "LBP" ? "Shortcuts: 500k, 1.5m" : "e.g. 25 or 12.50"}
           >
             <Input
-              autoFocus={cid !== NEW_CONTACT}
+              autoFocus={Boolean(contactId) && cid !== NEW_CONTACT}
               required
               inputMode="decimal"
               value={amountRaw}
