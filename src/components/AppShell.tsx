@@ -13,6 +13,7 @@ const NAV = [
   { href: "/expenses", label: "Expenses", icon: Receipt },
   { href: "/jarde", label: "Jarde", icon: Wallet },
   { href: "/credits", label: "Credits", icon: Smartphone },
+  { href: "/touch", label: "Touch POS", icon: Smartphone },
   { href: "/todos", label: "To-Do", icon: ListTodo },
   { href: "/notes", label: "Notes", icon: NotebookPen },
   { href: "/vault", label: "Vault", icon: FolderLock },
@@ -110,7 +111,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile bottom nav (Settings lives in the top bar) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-7 border-t border-line/90 bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-6px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl dark:border-slate-700 dark:bg-slate-900/95 lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-line/90 bg-surface/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-6px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl dark:border-slate-700 dark:bg-slate-900/95 lg:hidden">
         {NAV.filter((n) => n.href !== "/settings").map(({ href, label, icon: Icon }) => {
           const active = pathname.startsWith(href);
           return (
