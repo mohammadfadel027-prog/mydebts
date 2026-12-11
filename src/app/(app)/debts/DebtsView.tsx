@@ -76,7 +76,7 @@ export function DebtsView() {
         if (filter === "owes_me") return b.USD > 0 || b.LBP > 0;
         if (filter === "i_owe") return b.USD < 0 || b.LBP < 0;
         if (filter === "settled") return b.USD === 0 && b.LBP === 0;
-        return true;
+        return b.USD !== 0 || b.LBP !== 0;
       })
       .sort((a, b) => Math.abs(dualToUsd(b.b, rate)) - Math.abs(dualToUsd(a.b, rate)) || a.c.name.localeCompare(b.c.name));
   }, [contacts, balances, search, filter, rate]);
@@ -231,7 +231,7 @@ export function DebtsView() {
                 value={filter}
                 onChange={setFilter}
                 options={[
-                  { value: "all", label: "All" },
+                  { value: "all", label: "Outstanding" },
                   { value: "owes_me", label: "Owe me" },
                   { value: "i_owe", label: "I owe" },
                   { value: "settled", label: "Settled" },
@@ -301,7 +301,11 @@ export function DebtsView() {
                   </div>
                 </li>
               ))}
-              {!visibleContacts.length ? <li className="p-6 text-center text-sm text-muted">No matches.</li> : null}
+              {!visibleContacts.length ? (
+                <li className="p-6 text-center text-sm text-muted">
+                  {filter === "all" ? "No outstanding balances. Settled customers are available under Settled." : "No matches."}
+                </li>
+              ) : null}
             </ul>
           </Card>
 

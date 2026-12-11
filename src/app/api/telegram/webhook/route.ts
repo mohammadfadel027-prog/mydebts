@@ -85,11 +85,12 @@ async function chooseTransferContact(chatId: number, telegramId: number, side: "
 
 async function chooseContactToClear(chatId: number, telegramId: number) {
   const { sb, userId } = await ownerData();
-  const { data, error } = await sb.from("contacts").select("id,name").eq("user_id", userId).order("name");
+  const { data, error } = await sb.from("contact_balances").select("contact_id,name,balance_usd,balance_lbp").eq("user_id", userId).order("name");
   if (error) throw error;
-  if (!data?.length) return say(chatId, "There are no customers to choose from.", { reply_markup: menu });
+  const outstanding = (data ?? []).filter((c) => Number(c.balance_usd) !== 0 || Number(c.balance_lbp) !== 0);
+  if (!outstanding.length) return say(chatId, "There are no customers with a non-zero balance.", { reply_markup: menu });
   await setSession(telegramId, { step: "zero_balance_contact" });
-  const buttons = data.map((c) => [{ text: c.name, callback_data: `zero_contact:${c.id}` }]);
+  const buttons = outstanding.map((c) => [{ text: `${c.name} · ${money(Number(c.balance_usd), "USD")} / ${money(Number(c.balance_lbp), "LBP")}`, callback_data: `zero_contact:${c.contact_id}` }]);
   return say(chatId, "Choose the customer whose USD and LBP balances you want to set to zero:", { reply_markup: inline(buttons) });
 }
 
