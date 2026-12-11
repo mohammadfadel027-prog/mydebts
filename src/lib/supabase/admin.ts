@@ -19,3 +19,6 @@ export function createSupabaseAdmin(): SupabaseClient {
 }
 
 export const adminConfigured = () => Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+/** The configured owner identity used by integrations such as the Telegram bot. */
+export const supabaseOwnerId = () => process.env.SUPABASE_OWNER_USER_ID;

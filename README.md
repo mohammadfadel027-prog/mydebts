@@ -113,6 +113,27 @@ update public.user_settings set is_admin = true
 where user_id = (select id from auth.users where email = 'you@example.com');
 ```
 
+## Private Telegram debt bot
+
+The bot uses this app's existing Supabase ledger. It supports adding a receivable/payable in USD or LBP,
+viewing open customer balances and totals by currency, and sending a customer's full transaction statement
+as a PDF. Only the Telegram numeric user ID in `TELEGRAM_OWNER_ID` can use it; requests also require the
+webhook secret Telegram sends in its request header.
+
+1. Create a bot with Telegram's `@BotFather`; set `TELEGRAM_BOT_TOKEN` in `.env.local` and in the production
+   hosting environment. Keep this token private.
+2. Set `TELEGRAM_OWNER_ID` to your numeric Telegram user ID and `SUPABASE_OWNER_USER_ID` to the UUID of the
+   Supabase account whose ledger the bot should use. Set `TELEGRAM_WEBHOOK_SECRET` to a random string of
+   32+ letters/numbers/underscores (Telegram accepts 1–256 characters from that set).
+3. Run `supabase/migrations/0007_telegram_bot.sql` in the Supabase SQL Editor.
+4. Deploy the app to a public HTTPS URL, then register the webhook by POSTing to
+   `https://api.telegram.org/bot<TOKEN>/setWebhook` with JSON `{ "url": "https://YOUR_HOST/api/telegram/webhook",
+   "secret_token": "YOUR_WEBHOOK_SECRET" }`.
+5. Open the bot chat and send `/start`.
+
+Telegram session state is stored in a server-only table with no client RLS policies. The route checks the
+Telegram owner ID before performing ledger operations and checks Telegram's webhook secret on each update.
+
 ## Known limitations
 
 - jsPDF's built-in Helvetica can't draw Arabic script. If contact names or descriptions are in Arabic,
